@@ -1,19 +1,29 @@
 // The exit node (fr34aky/fips-exit): a daemon `fips-exitd` and a control script `fips-exit` that let listed
 // mesh clients send their internet traffic out through this node. fips-ui shows what is set up and, for admins,
-// changes the client list. Reads need no privilege (the list is a world-readable file); writes go through the
-// privileged helper, which runs `fips-exit add` / `remove` (server/admin.ts).
+// changes the client list and the settings, and installs and updates the exit from its GitHub releases. Reads
+// need no privilege (the list and the settings are world-readable files); writes go through the privileged
+// helper, which runs `fips-exit add` / `remove`, writes /etc/fips-exit/config and installs a checked release
+// (server/admin.ts).
 //
 // The inner IPv4 address shown next to a client is derived here by the same formula the daemon, the script and
 // fips2go use; it is display only, and test/exit.test.ts holds it to the same vectors.
 import fs from 'node:fs';
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import net from 'node:net';
 import { PLATFORM } from './platform.ts';
+import { releaseWatch } from './github.ts';
+import { binaryVersion } from './pubdom.ts';
 
 export const EXIT_SCRIPT = process.env.FIPS_EXIT_SCRIPT ?? '/usr/local/sbin/fips-exit';
 export const EXIT_DAEMON = process.env.FIPS_EXIT_DAEMON ?? '/usr/local/sbin/fips-exitd';
 export const EXIT_CLIENTS = process.env.FIPS_EXIT_CLIENTS ?? '/etc/fips-exit/clients';
+export const EXIT_CONFIG = process.env.FIPS_EXIT_CONFIG ?? '/etc/fips-exit/config';
 export const EXIT_UNIT = 'fips-exit';
+/** The units fips-exit installs, as the helper's `service` verb names them, and their systemd unit files. */
+export const EXIT_UNITS = { exit: 'fips-exit.service', payd: 'fips-exit-payd.service', advert: 'fips-exit-advert.timer' } as const;
+/** Fixed on purpose: the helper installs from here as root, and nothing a caller sets reaches it through sudo. */
+export const EXIT_RELEASE_REPO = 'fr34aky/fips-exit';
 /** A client's name in the list: what `fips-exit add` takes as one argument and the helper checks again. */
 export const EXIT_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/;
 
@@ -26,15 +36,173 @@ export interface ExitClient {
   /** False for a line whose inner address an earlier client already has: the exit does not serve it. */
   served: boolean;
 }
+export interface ExitUnit { active: string; enabled: string }
+export interface ExitConfig {
+  path: string;
+  /** sha256 of the file's bytes, or 'none' when there is no file: what the helper's --base must match. */
+  base: string;
+  /** What each key is set to, as fips-exit reads the file (the last line of a key wins). */
+  values: Record<string, string>;
+  /** Keys in the file that the page does not edit; they are kept as they are. */
+  other: string[];
+  error?: string;
+}
 export interface ExitState {
   installed: boolean;
   /** The service, where systemd runs it: active state and whether it starts at boot. */
-  unit: { active: string; enabled: string } | null;
+  unit: ExitUnit | null;
+  /** The payment service and the advert's timer, when their units are installed. */
+  payd: ExitUnit | null;
+  advert: ExitUnit | null;
+  /** `fips-exitd --version`; null for a daemon built before it had one (or none at all). */
+  version: string | null;
   clients: ExitClient[];
   clientsFile: string;
+  config: ExitConfig;
+  /** Whether the helper can install fips-exit here: Linux with systemd (its units), and not NixOS. */
+  canInstall: boolean;
   /** Why the list could not be read, if it could not. */
   error?: string;
 }
+
+// ------------------------------------------------------------------------------------------- settings
+
+export type SettingSection = 'network' | 'access' | 'paid' | 'advert';
+/** Which programs read a key when they start: the units the helper restarts (if they run) after it changed. */
+type Reader = 'exit' | 'payd';
+export interface SettingSpec {
+  key: string; section: SettingSection; label: string; help: string; placeholder?: string;
+  choices?: string[]; readers: Reader[];
+  /** Why a value is not one this key takes, or null. The value is already free of the characters no key takes. */
+  check?: (v: string) => string | null;
+}
+
+const words = (v: string) => v.replace(/,/g, ' ').split(/\s+/).filter(Boolean);
+const ifname = (v: string) => /^[A-Za-z0-9._@-]{1,15}$/.test(v) ? null : 'an interface name: up to 15 letters, digits, dot, dash, underscore or @';
+const digitsIn = (lo: number, hi: number, what: string) => (v: string) => /^[0-9]{1,15}$/.test(v) && +v >= lo && +v <= hi ? null : `${what}, ${lo} to ${hi}`;
+const urls = (schemes: string[], max: number, what: string) => (v: string) => {
+  const list = words(v);
+  if (list.length > max) return `at most ${max} ${what}`;
+  const bad = list.find((u) => !schemes.some((s) => u.startsWith(s) && u.length > s.length) || u.length > 256);
+  return bad ? `${bad} is not a ${what.replace(/s$/, '')} address (${schemes.join(' or ')}…)` : null;
+};
+function cidrs(v: string): string | null {
+  for (const w of words(v)) {
+    const [addr, len, more] = w.split('/');
+    const fam = net.isIP(addr ?? '');
+    const max = fam === 4 ? 32 : 128;
+    if (!fam || more !== undefined || (len !== undefined && !(/^[0-9]{1,3}$/.test(len) && +len <= max))) return `${w} is not a network (192.0.2.0/24, 2001:db8::/32)`;
+  }
+  return null;
+}
+
+/**
+ * The settings the page edits, from fips-exit's docs (running-an-exit.md, accounts.md, selling-access.md,
+ * being-found.md). Anything else in the file (FIPS_FIREWALL, FIPS_KEY, a key of a newer fips-exit) is kept as it
+ * is; the helper refuses a new line for any key not here. fips-exit and its payment service check the values
+ * again when they start, and the helper puts the file back if a restart then fails.
+ */
+export const EXIT_SETTINGS: SettingSpec[] = [
+  { key: 'WAN', section: 'network', label: 'Uplink interface', placeholder: 'the default route\'s', help: 'Where the clients\' traffic leaves this machine.', readers: ['exit'], check: ifname },
+  { key: 'MESH_IF', section: 'network', label: 'Mesh interface', placeholder: 'fips0', help: 'fips\'s TUN.', readers: ['exit', 'payd'], check: ifname },
+  { key: 'TUN', section: 'network', label: 'Exit interface', placeholder: 'fipsexit0', help: 'The exit daemon\'s own TUN.', readers: ['exit'], check: ifname },
+  { key: 'BLOCK_CIDRS', section: 'network', label: 'Also blocked', placeholder: 'none', help: 'Networks no client may reach, IPv4 or IPv6, beyond the private ranges that are always blocked.', readers: ['exit'], check: cidrs },
+  { key: 'DNS_UPSTREAMS', section: 'network', label: 'DNS resolvers', placeholder: 'the host\'s (/etc/resolv.conf)', help: 'Where the clients\' lookups are forwarded; "off" for no DNS at all.', readers: ['exit'],
+    check: (v) => v === 'off' ? null : words(v).find((a) => !net.isIP(a)) ? 'IP addresses, or off' : null },
+  { key: 'ACCESS', section: 'access', label: 'Who is carried', choices: ['allow-list', 'paid'], help: 'allow-list: the clients on the list. paid: those, and whoever bought a package from the payment service.', readers: ['exit', 'payd'],
+    check: (v) => ['allow-list', 'paid'].includes(v) ? null : 'allow-list or paid' },
+  { key: 'CLIENT_COUNTS', section: 'access', label: 'Count per client', choices: ['off', 'on'], help: 'The bytes carried from and to each client on the list, in the daemon\'s memory only. Tell the people whose devices are counted.', readers: ['exit'],
+    check: (v) => ['on', 'off'].includes(v) ? null : 'on or off' },
+  { key: 'PRICE_MSAT_PER_GB', section: 'paid', label: 'Price per GB (msat)', placeholder: '2000000', help: 'What a gigabyte costs, in millisatoshi.', readers: ['payd'], check: digitsIn(1, 1e12, 'millisatoshi') },
+  { key: 'PACKAGES', section: 'paid', label: 'Packages', placeholder: '1gb:1GB:1500:30', help: 'id:size:sat:days, up to 8, space separated.', readers: ['payd'],
+    check: (v) => { const p = words(v); return p.length > 8 ? 'at most 8 packages' : p.find((x) => !/^[A-Za-z0-9._-]{1,20}:[0-9A-Za-z.]+:[0-9]+:[0-9]+$/.test(x)) ? 'id:size:sat:days, for instance 1gb:1GB:1500:30' : null; } },
+  { key: 'MINTS', section: 'paid', label: 'Mints', placeholder: 'https://mint.example.org', help: 'The Cashu mints whose tokens are taken, up to 4. Only mints you trust: the money is held there.', readers: ['payd'], check: urls(['https://', 'http://'], 4, 'mints') },
+  { key: 'PAY_PORT', section: 'paid', label: 'Payment port', placeholder: '5170', help: 'Where the payment service answers, on this node\'s fips address.', readers: ['exit', 'payd'], check: digitsIn(1024, 65535, 'a port') },
+  { key: 'WALLET_CAP', section: 'paid', label: 'Wallet cap (sat)', help: 'The most the wallet holds; above it no package is sold.', readers: ['payd'], check: digitsIn(0, 1e14, 'satoshi') },
+  { key: 'SWEEP_TO', section: 'paid', label: 'Pay out to', placeholder: 'you@wallet.example', help: 'A Lightning address, a BOLT12 offer or a BIP-353 name the wallet pays its takings to.', readers: ['payd'],
+    check: (v) => /\s/.test(v) || v.length > 2000 ? 'one address or offer, without spaces' : null },
+  { key: 'SWEEP_ABOVE', section: 'paid', label: 'Pay out above (sat)', help: 'What the wallet keeps before it pays out.', readers: ['payd'], check: digitsIn(0, 1e14, 'satoshi') },
+  { key: 'CHANNEL_MINTS', section: 'paid', label: 'Channel mints', help: 'Mints for payment channels; only a payment service built with channels takes them.', readers: ['payd'], check: urls(['https://', 'http://'], 4, 'mints') },
+  { key: 'ADVERT_RELAYS', section: 'advert', label: 'Relays', placeholder: 'wss://relay.damus.io wss://nos.lol', help: 'The Nostr relays the advert is published to. Start the advert timer below.', readers: [], check: urls(['wss://', 'ws://'], 16, 'relays') },
+  { key: 'ADVERT_NAME', section: 'advert', label: 'Name', help: 'Up to 40 characters.', readers: ['payd'], check: (v) => v.length > 40 ? 'at most 40 characters' : null },
+  { key: 'ADVERT_ABOUT', section: 'advert', label: 'About', help: 'A line about the exit, up to 200 characters.', readers: ['payd'], check: (v) => v.length > 200 ? 'at most 200 characters' : null },
+  { key: 'COUNTRY', section: 'advert', label: 'Country', placeholder: 'CH', help: 'Where the exit\'s traffic leaves: two capital letters (ISO 3166).', readers: ['payd'], check: (v) => /^[A-Z]{2}$/.test(v) ? null : 'two capital letters, such as CH' },
+];
+const SPEC = new Map(EXIT_SETTINGS.map((s) => [s.key, s]));
+
+/** What a value of the file says, as fips-exit's config_value reads it: between leading quotes, else before a `#`. */
+function configValue(raw: string): string {
+  const t = raw.trim();
+  const q = t[0];
+  const closing = q === '"' || q === "'" ? t.indexOf(q, 1) : -1;
+  if (closing > 0) return t.slice(1, closing);
+  return t.split('#')[0].trim().replace(/^"+|"+$/g, '');
+}
+function lineKey(line: string): string | null {
+  const i = line.indexOf('=');
+  const key = (i < 0 ? line : line.slice(0, i)).trim();
+  return key && !key.startsWith('#') && i >= 0 ? key : null;
+}
+
+/** The file's settings as fips-exit reads them: KEY=value lines, `#` comments, the last line of a key winning. */
+export function parseConfig(text: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const line of text.split('\n')) { const k = lineKey(line); if (k) out[k] = configValue(line.slice(line.indexOf('=') + 1)); }
+  return out;
+}
+
+/** A value as one line of the file: bare when it is plain, else in double quotes (never containing one). */
+export function quoteValue(v: string): string { return /^[A-Za-z0-9._:/@+-]+$/.test(v) ? v : `"${v}"`; }
+
+/** Why a value cannot be set for `key`, or null. Characters no reader of the file agrees on are refused for all. */
+export function checkSetting(key: string, value: string): string | null {
+  const spec = SPEC.get(key);
+  if (!spec) return `${key} is not a setting this page edits`;
+  if (value === '') return null;
+  if (/[\u0000-\u001f\u007f"\\$`]/.test(value)) return `${key}: no quotes, backslashes, $, backticks or line breaks`;
+  if (value.length > 4000) return `${key}: too long`;
+  const why = spec.check?.(value) ?? null;
+  return why && `${key}: ${why}`;
+}
+
+/**
+ * The file with `set` applied, everything else as it was: a key set to '' loses its lines; otherwise its last line
+ * is rewritten in place (its earlier ones, which fips-exit ignores, are dropped) or a line is appended.
+ */
+export function renderConfig(text: string, set: Record<string, string>): string {
+  const lines = text === '' ? [] : text.replace(/\n$/, '').split('\n');
+  for (const [key, value] of Object.entries(set)) {
+    const at = lines.flatMap((l, i) => (lineKey(l) === key ? [i] : []));
+    const keep = value === '' ? -1 : at.length ? at[at.length - 1] : -1;
+    if (keep >= 0) lines[keep] = `${key}=${quoteValue(value)}`;
+    for (const i of at.reverse()) if (i !== keep) lines.splice(i, 1);
+    if (value !== '' && keep < 0) lines.push(`${key}=${quoteValue(value)}`);
+  }
+  return lines.length ? lines.join('\n') + '\n' : '';
+}
+
+/** The units that read a changed key when they start, in the order the helper restarts them. */
+export function readersOf(keys: string[]): Array<'fips-exit' | 'fips-exit-payd'> {
+  const r = new Set(keys.flatMap((k) => SPEC.get(k)?.readers ?? []));
+  return [...(r.has('exit') ? ['fips-exit' as const] : []), ...(r.has('payd') ? ['fips-exit-payd' as const] : [])];
+}
+
+const sha256 = (b: Buffer) => createHash('sha256').update(b).digest('hex');
+
+/** The settings file, read as the page and the helper's --base need it. */
+export async function readConfig(path = EXIT_CONFIG): Promise<ExitConfig & { text: string }> {
+  try {
+    const b = await fs.promises.readFile(path);
+    const text = b.toString('utf8'), values = parseConfig(text);
+    return { path, base: sha256(b), text, values, other: Object.keys(values).filter((k) => !SPEC.has(k)) };
+  } catch (e) {
+    const err = e as NodeJS.ErrnoException;
+    return { path, base: 'none', text: '', values: {}, other: [], ...(err.code === 'ENOENT' ? {} : { error: err.message }) };
+  }
+}
+
+/** The newest fips-exit release (server/github.ts: cached six hours, a minute after an error). */
+export const latestRelease = releaseWatch(EXIT_RELEASE_REPO, 'fips-exit');
 
 /** The 16 bytes of an IPv6 address, or null if `text` is not one. */
 export function ipv6Bytes(text: string): Uint8Array | null {
@@ -85,15 +253,18 @@ export function parseClients(text: string): ExitClient[] {
   return out;
 }
 
-/** Whether fips-exit is on this node at all. The page and its menu entry exist only then. */
-export function detect(): { installed: boolean } {
-  return { installed: PLATFORM.os === 'linux' && fs.existsSync(EXIT_SCRIPT) && fs.existsSync(EXIT_DAEMON) };
+/** Whether the helper can install fips-exit here: Linux with systemd (its units), and not NixOS. */
+const canInstallHere = () => PLATFORM.os === 'linux' && PLATFORM.serviceManager === 'systemd' && !fs.existsSync('/etc/NIXOS');
+
+/** Whether fips-exit is on this node, and whether it could be installed: the page and its menu entry exist then. */
+export function detect(): { installed: boolean; canInstall: boolean } {
+  return { installed: PLATFORM.os === 'linux' && fs.existsSync(EXIT_SCRIPT) && fs.existsSync(EXIT_DAEMON), canInstall: canInstallHere() };
 }
 
-function unitState(): Promise<ExitState['unit']> {
+function unitState(unit: string = EXIT_UNITS.exit): Promise<ExitUnit | null> {
   if (PLATFORM.serviceManager !== 'systemd') return Promise.resolve(null);
   return new Promise((resolve) => {
-    execFile('systemctl', ['show', `${EXIT_UNIT}.service`, '-p', 'ActiveState', '-p', 'UnitFileState', '-p', 'LoadState'], { timeout: 5000 }, (err, out) => {
+    execFile('systemctl', ['show', unit, '-p', 'ActiveState', '-p', 'UnitFileState', '-p', 'LoadState'], { timeout: 5000 }, (err, out) => {
       if (err) return resolve(null);
       const kv = Object.fromEntries(out.split('\n').filter((l) => l.includes('=')).map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
       resolve(kv.LoadState === 'not-found' ? null : { active: kv.ActiveState || 'unknown', enabled: kv.UnitFileState || 'unknown' });
@@ -102,13 +273,16 @@ function unitState(): Promise<ExitState['unit']> {
 }
 
 export async function state(): Promise<ExitState> {
-  const { installed } = detect();
-  if (!installed) return { installed, unit: null, clients: [], clientsFile: EXIT_CLIENTS };
-  const unit = await unitState();
+  const { installed, canInstall } = detect();
+  const { text: _text, ...config } = await readConfig();
+  const none = { installed, unit: null, payd: null, advert: null, version: null, clients: [], clientsFile: EXIT_CLIENTS, config, canInstall };
+  if (!installed) return none;
+  const [unit, payd, advert, version] = await Promise.all([unitState(), unitState(EXIT_UNITS.payd), unitState(EXIT_UNITS.advert), binaryVersion(EXIT_DAEMON)]);
+  const base = { ...none, unit, payd, advert, version };
   try {
     const text = await fs.promises.readFile(EXIT_CLIENTS, 'utf8').catch((e: NodeJS.ErrnoException) => { if (e.code === 'ENOENT') return ''; throw e; });
-    return { installed, unit, clients: parseClients(text), clientsFile: EXIT_CLIENTS };
+    return { ...base, clients: parseClients(text) };
   } catch (e) {
-    return { installed, unit, clients: [], clientsFile: EXIT_CLIENTS, error: (e as Error).message };
+    return { ...base, error: (e as Error).message };
   }
 }

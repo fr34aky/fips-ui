@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The Exit node page manages fips-exit itself, not only its client list
+  (helper v15; run `sudo ./deploy/setup-local.sh` once):
+  - **Install** fips-exit on a Linux node with systemd that does not have it.
+    The newest release is downloaded from GitHub and checked against its
+    `SHA256SUMS`, then installed where fips-exit's `install.sh` puts it, and
+    started.
+  - **Update** to a newer release. The services that run are restarted.
+  - **Settings**: `/etc/fips-exit/config` as a form, with the network,
+    access, selling and advert settings. Only the changed lines are
+    rewritten; comments and keys the page does not know stay. The units
+    that read a changed key are restarted, and if one does not come back
+    up the previous file is put back.
+  - Start, stop and boot for the payment service (`fips-exit-payd`) and the
+    advert's timer.
+
 ## [0.16.1] - 2026-11-29
 
 ### Fixed

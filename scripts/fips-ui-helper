@@ -67,6 +67,22 @@
 #   exit-add <fd-address> [name]   -> (v14) allow a mesh client to use this node as its exit node: runs
 #                                     `fips-exit add` (fr34aky/fips-exit), which saves the list and applies it
 #   exit-remove <fd-address>       -> (v14) `fips-exit remove`: the client is cut off at once
+#   exit-install [vX.Y.Z]          -> (v15) download the newest (or the given) fips-exit release, verify it against
+#                                     its SHA256SUMS, install fips-exitd, fips-exit-payd and the script to
+#                                     /usr/local/sbin and the units to /etc/systemd/system (as its install.sh
+#                                     does), and enable and start fips-exit. Linux with systemd only
+#   exit-update [vX.Y.Z]           -> (v15) the same release fetch over an installed exit; the units that were
+#                                     running (fips-exit, fips-exit-payd) are restarted
+#   exit-config-apply --base <sha256|none> [--restart <units>]
+#                                  <- (v15) /etc/fips-exit/config on stdin. A line that is new or changed must be a
+#                                     comment or KEY="value" for a key fips-ui edits (a plain value, or one in
+#                                     double quotes without ", \, $ or `); lines kept from the current file pass
+#                                     as they are. Refused if the file changed since it was read; backed up and
+#                                     written atomically, root:root 0644. <units> (fips-exit,fips-exit-payd): the
+#                                     ones that read a changed key, restarted if they run; when one does not come
+#                                     back up the previous file is put back and they are restarted again
+#   service <action> fips-exit-payd|fips-exit-advert
+#                                  -> (v15) the payment service, and the advert's timer
 #
 # Environment overrides (also honoured under sudo only if the sudoers rule
 # passes them; the defaults are chosen per OS):
@@ -78,7 +94,7 @@
 set -euo pipefail
 umask 022
 
-HELPER_VERSION=14
+HELPER_VERSION=15
 OS=$(uname -s)
 BINARIES=(fips fipsctl fipstop fips-gateway)
 
@@ -223,7 +239,8 @@ svc_enabled() {
 # The native service name for a fips unit id (fips, fips-dns, fips-gateway, fips-firewall), or nothing.
 svc_native() {
   case "$SM:$1" in
-    systemd:fips|systemd:fips-dns|systemd:fips-gateway|systemd:fips-firewall|systemd:fips-pubdom|systemd:fips-pubdom-server|systemd:fips-exit) echo "$1.service" ;;
+    systemd:fips|systemd:fips-dns|systemd:fips-gateway|systemd:fips-firewall|systemd:fips-pubdom|systemd:fips-pubdom-server|systemd:fips-exit|systemd:fips-exit-payd) echo "$1.service" ;;
+    systemd:fips-exit-advert) echo fips-exit-advert.timer ;;
     rc:fips|rc:fips-dns|rc:fips-gateway) echo "${1//-/_}" ;;
     pfsense:fips) echo fips ;;
     launchd:fips) echo "$SERVICE" ;;
@@ -346,6 +363,18 @@ PUBDOM_ETC=${FIPS_PUBDOM_ETC:-/etc/fips-pubdom}
 PUBDOM_BIN=${FIPS_PUBDOM_BIN:-/usr/bin}
 # Fixed: nothing a caller sets reaches the helper through sudo, and the page offers this repository's releases.
 PUBDOM_RELEASE_REPO=fr34aky/fips-pub-domains
+# fips-exit (fr34aky/fips-exit): where its install.sh puts it, and the releases the Exit node page installs. Fixed;
+# the test mode below points them at scratch directories and a local copy of a release.
+EXIT_ETC=/etc/fips-exit
+EXIT_SBIN=/usr/local/sbin
+EXIT_UNIT_DIR=/etc/systemd/system
+EXIT_RELEASES=https://github.com/fr34aky/fips-exit/releases
+EXIT_PROGRAMS=(fips-exitd fips-exit-payd fips-exit)
+EXIT_UNIT_FILES=(fips-exit.service fips-exit-payd.service fips-exit-advert.service fips-exit-advert.timer)
+# The keys of /etc/fips-exit/config a new or changed line may set: server/exit.ts's EXIT_SETTINGS (a test holds
+# the two lists equal). Not FIPS_FIREWALL or FIPS_KEY, which name files the script reads as root.
+EXIT_KEYS='WAN MESH_IF TUN BLOCK_CIDRS DNS_UPSTREAMS ACCESS CLIENT_COUNTS PRICE_MSAT_PER_GB PACKAGES MINTS PAY_PORT WALLET_CAP SWEEP_TO SWEEP_ABOVE CHANNEL_MINTS ADVERT_RELAYS ADVERT_NAME ADVERT_ABOUT COUNTRY'
+MAX_EXIT_CONFIG_BYTES=65536
 # Keys whose values never leave this script, matched case-insensitively against the whole key.
 SECRET_KEYS='nsec|control_auth|secret|secret_key|private_key|password|passphrase|token|api_key|auth_token|psk|preshared_key|mnemonic|seed'
 # Test mode only (FIPS_UI_HELPER_TEST=1 is never forwarded by sudo, see deploy/sudoers.d/fips-ui): point the
@@ -354,6 +383,8 @@ if [[ ${FIPS_UI_HELPER_TEST:-0} == 1 ]]; then
   FIPS_CONFIG=${FIPS_TEST_CONFIG:-$FIPS_CONFIG}; FIPS_NFT=${FIPS_TEST_NFT:-$FIPS_NFT}; DROPIN_DIR=${FIPS_TEST_DROPIN_DIR:-$DROPIN_DIR}
   CONFIG_BACKUPS_DIR=${FIPS_TEST_CONFIG_BACKUPS:-$CONFIG_BACKUPS_DIR}; LOCK_FILE=${FIPS_TEST_LOCK:-$LOCK_FILE}
   FIPS_HOSTS=${FIPS_TEST_HOSTS:-$FIPS_HOSTS}
+  EXIT_ETC=${FIPS_TEST_EXIT_ETC:-$EXIT_ETC}; EXIT_SBIN=${FIPS_TEST_EXIT_SBIN:-$EXIT_SBIN}
+  EXIT_UNIT_DIR=${FIPS_TEST_EXIT_UNIT_DIR:-$EXIT_UNIT_DIR}; EXIT_RELEASES=${FIPS_TEST_EXIT_RELEASES:-$EXIT_RELEASES}
 fi
 
 # One privileged change at a time, across every caller (UI, upgrade jobs, a second tab, a shell).
@@ -1054,36 +1085,42 @@ pubdom_install() { # <tmp> <dest>: atomically, root:root 0644 (the units' users 
   local own=(-o 0 -g 0); [[ $(id -u) -eq 0 ]] || own=()   # the test mode runs unprivileged
   install -m 0644 "${own[@]}" "$1" "$2.fips-ui.new" && mv -f "$2.fips-ui.new" "$2"
 }
-# A fips-pub-domains release — the newest, or <tag> — downloaded, verified against its SHA256SUMS and unpacked.
-# Sets PF_DIR (the unpacked directory) and PF_TAG; the work directory is removed at exit.
-pubdom_fetch() { # <tag|"">
-  local tag=$1 target ver file sums want got base
+# A release — the newest, or <tag> — of <base> (https://github.com/<repo>/releases): <name>-<version>-<target>.tar.gz
+# downloaded, verified against the release's SHA256SUMS and unpacked. Sets RF_DIR (the unpacked directory) and
+# RF_TAG; the work directory is removed at exit.
+release_fetch() { # <base> <name> <tag|"">
+  local base=$1 name=$2 tag=$3 target ver file sums want got
   [[ -z "$tag" || "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "invalid tag (use vX.Y.Z)"
   case "$(uname -s):$(uname -m)" in
     Linux:x86_64|Linux:amd64) target=x86_64-unknown-linux-gnu ;;
     Linux:aarch64|Linux:arm64) target=aarch64-unknown-linux-gnu ;;
     Darwin:x86_64) target=x86_64-apple-darwin ;;
     Darwin:arm64) target=aarch64-apple-darwin ;;
-    *) die "no fips-pub-domains release for $(uname -s) $(uname -m)" ;;
+    *) die "no $name release for $(uname -s) $(uname -m)" ;;
   esac
-  PF_WORK=$(mktemp -d); trap 'rm -rf "$PF_WORK"' EXIT
-  base="https://github.com/$PUBDOM_RELEASE_REPO/releases"
+  RF_WORK=$(mktemp -d); trap 'rm -rf "$RF_WORK"' EXIT
   # The newest release: github.com redirects releases/latest to releases/tag/<tag> (no API call, no rate limit).
   if [[ -z "$tag" ]]; then
     command -v curl >/dev/null 2>&1 || die "curl is needed to find the newest release"
     tag=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$base/latest" 9>&- | sed -n 's|.*/releases/tag/\(v[^/]*\)$|\1|p')
   fi
-  [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "cannot find the newest release of $PUBDOM_RELEASE_REPO"
-  ver=${tag#v}; file="fips-pub-domains-$ver-$target.tar.gz"; sums=SHA256SUMS
-  download "$base/download/$tag/$sums" "$PF_WORK/$sums" || die "release $tag publishes no $sums (or it cannot be downloaded)"
-  download "$base/download/$tag/$file" "$PF_WORK/$file" || die "download of $file failed"
-  want=$(awk -v f="$file" '$2 == f || $2 == "*" f {print $1}' "$PF_WORK/$sums" | head -n 1)
+  [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "cannot find the newest release of $name"
+  ver=${tag#v}; file="$name-$ver-$target.tar.gz"; sums=SHA256SUMS
+  download "$base/download/$tag/$sums" "$RF_WORK/$sums" || die "release $tag publishes no $sums (or it cannot be downloaded)"
+  download "$base/download/$tag/$file" "$RF_WORK/$file" || die "download of $file failed (release $tag has nothing for $target?)"
+  want=$(awk -v f="$file" '$2 == f || $2 == "*" f {print $1}' "$RF_WORK/$sums" | head -n 1)
   [[ -n "$want" ]] || die "$sums has no checksum for $file"
-  got=$(sha256_file "$PF_WORK/$file")
+  got=$(sha256_file "$RF_WORK/$file")
   [[ "$got" == "$want" ]] || die "checksum mismatch for $file (expected $want, got $got)"
-  log "fips-pub-domains $tag: $file, sha256 ok"
-  tar xzf "$PF_WORK/$file" -C "$PF_WORK"
-  PF_DIR="$PF_WORK/fips-pub-domains-$ver-$target"; PF_TAG=$tag
+  log "$name $tag: $file, sha256 ok"
+  tar xzf "$RF_WORK/$file" --no-same-owner -C "$RF_WORK"
+  RF_DIR="$RF_WORK/$name-$ver-$target"; RF_TAG=$tag
+  [[ -d "$RF_DIR" && ! -L "$RF_DIR" ]] || die "the archive does not hold $name-$ver-$target/"
+}
+# A fips-pub-domains release (release_fetch); sets PF_DIR and PF_TAG.
+pubdom_fetch() { # <tag|"">
+  release_fetch "https://github.com/$PUBDOM_RELEASE_REPO/releases" fips-pub-domains "$1"
+  PF_DIR=$RF_DIR; PF_TAG=$RF_TAG
   [[ -x "$PF_DIR/fips-pubdomd" && -x "$PF_DIR/fips-pubdom-server" && -x "$PF_DIR/fips-pubdom" ]] || die "the archive has no binaries where expected"
 }
 pubdom_put_binaries() { # <unpacked dir>: the three binaries, replaced atomically
@@ -1096,6 +1133,78 @@ pubdom_put_binaries() { # <unpacked dir>: the three binaries, replaced atomicall
 pubdom_put_unit() { # <unpacked dir> <unit>
   install -m 0644 -o 0 -g 0 "$1/packaging/systemd/$2.service" "/etc/systemd/system/$2.service.fips-ui.new" && mv -f "/etc/systemd/system/$2.service.fips-ui.new" "/etc/systemd/system/$2.service"
 }
+
+# ---------------------------------------------------------------- fips-exit
+# What fips-exit needs on the machine besides fips: its script is Python, and it sets routes and nftables rules.
+exit_prereqs() {
+  local missing=() t
+  for t in python3 ip nft; do command -v "$t" >/dev/null 2>&1 || missing+=("$t"); done
+  [[ ${#missing[@]} -eq 0 ]] || die "fips-exit needs ${missing[*]} (Python 3, iproute2, nftables): install them with the system's package manager first"
+  [[ ${FIPS_UI_HELPER_TEST:-0} == 1 ]] || systemctl cat fips.service >/dev/null 2>&1 || die "fips-exit runs beside fips (its unit requires fips.service), which is not installed as a service here"
+}
+# A release of fips-exit (release_fetch), with every program and unit its install.sh installs.
+exit_fetch() { # <tag|"">
+  local f
+  release_fetch "$EXIT_RELEASES" fips-exit "$1"
+  for f in "${EXIT_PROGRAMS[@]}"; do [[ -f "$RF_DIR/$f" && ! -L "$RF_DIR/$f" && -x "$RF_DIR/$f" ]] || die "the archive has no $f where expected"; done
+  for f in "${EXIT_UNIT_FILES[@]}"; do [[ -f "$RF_DIR/$f" && ! -L "$RF_DIR/$f" ]] || die "the archive has no $f where expected"; done
+  # What is installed is what was asked for: the daemon says the release's version.
+  [[ "$("$RF_DIR/fips-exitd" --version 2>/dev/null 9>&-)" == "fips-exitd ${RF_TAG#v}" ]] || die "the archive's fips-exitd is not version ${RF_TAG#v}"
+}
+# The programs and units, each replaced atomically, as install.sh puts them; and the group the payment service
+# shares the daemon's socket through.
+exit_put() { # <unpacked dir>
+  local own=(-o 0 -g 0) f; [[ $(id -u) -eq 0 ]] || own=()
+  if [[ $(id -u) -eq 0 ]] && ! getent group fips-exit >/dev/null; then groupadd --system fips-exit || die "cannot create the group fips-exit"; fi
+  mkdir -p "$EXIT_SBIN" "$EXIT_UNIT_DIR"
+  for f in "${EXIT_PROGRAMS[@]}"; do
+    { install -m 0755 "${own[@]}" "$1/$f" "$EXIT_SBIN/$f.fips-ui.new" && mv -f "$EXIT_SBIN/$f.fips-ui.new" "$EXIT_SBIN/$f"; } || die "cannot install $EXIT_SBIN/$f"
+  done
+  for f in "${EXIT_UNIT_FILES[@]}"; do
+    { install -m 0644 "${own[@]}" "$1/$f" "$EXIT_UNIT_DIR/$f.fips-ui.new" && mv -f "$EXIT_UNIT_DIR/$f.fips-ui.new" "$EXIT_UNIT_DIR/$f"; } || die "cannot install $EXIT_UNIT_DIR/$f"
+  done
+  [[ "$SM" != systemd ]] || systemctl daemon-reload 9>&-
+}
+# Restart a unit and see it running two seconds later: the payment service starts at once and stops when it
+# rejects its settings. 0 when it runs.
+exit_restart() { # <unit.service>
+  systemctl restart "$1" >&2 9>&- || return 1
+  sleep 2
+  systemctl is-active --quiet "$1"
+}
+# Why a new /etc/fips-exit/config may not be installed, one line per reason; exit 3 then. See exit-config-apply.
+read -r -d '' EXIT_CONFIG_PY <<'PY' || true
+import re, sys
+new_path, old_path, keys = sys.argv[1], sys.argv[2], set(sys.argv[3].split())
+try:
+    text = open(new_path, 'rb').read().decode('utf-8')
+except UnicodeDecodeError:
+    print('the file is not UTF-8'); sys.exit(3)
+try:
+    with open(old_path, 'rb') as f:
+        kept = set(f.read().decode('utf-8', 'replace').split('\n'))
+except FileNotFoundError:
+    kept = set()
+lines = text.split('\n')
+if lines and lines[-1] == '':
+    lines.pop()
+bad = [] if len(lines) <= 400 else ['more than 400 lines']
+for n, line in enumerate(lines, 1):
+    if line in kept or not line.strip():
+        continue
+    if re.fullmatch(r'#[^\x00-\x1f\x7f]*', line):
+        continue
+    m = re.fullmatch(r'([A-Z][A-Z0-9_]*)=(.*)', line)
+    if not m:
+        bad.append(f'line {n}: not KEY=value'); continue
+    key, value = m.groups()
+    if key not in keys:
+        bad.append(f'line {n}: {key} is not a setting fips-ui writes'); continue
+    if not (re.fullmatch(r'[A-Za-z0-9._:/@+-]*', value) or re.fullmatch(r'"[^"\\$`\x00-\x1f\x7f]*"', value)):
+        bad.append(f'line {n}: {key}: a plain value, or one in double quotes without ", \\, $ or `')
+if bad:
+    print('\n'.join(bad[:20])); sys.exit(3)
+PY
 
 
 # A drop-in is included inside the `inbound` chain, so it may only hold rule statements: no include/define
@@ -1765,7 +1874,7 @@ case "$cmd" in
     trap '' INT TERM HUP
     action=${2:-}; unit=${3:-}
     case "$action" in start|stop|restart|reload|enable|disable) ;; *) die "action must be start, stop, restart, reload, enable or disable" ;; esac
-    case "$unit" in fips|fips-firewall|fips-dns|fips-gateway|fips-pubdom|fips-pubdom-server|fips-exit) ;; *) die "unit must be fips, fips-firewall, fips-dns, fips-gateway, fips-pubdom, fips-pubdom-server or fips-exit" ;; esac
+    case "$unit" in fips|fips-firewall|fips-dns|fips-gateway|fips-pubdom|fips-pubdom-server|fips-exit|fips-exit-payd|fips-exit-advert) ;; *) die "unit must be fips, fips-firewall, fips-dns, fips-gateway, fips-pubdom, fips-pubdom-server, fips-exit, fips-exit-payd or fips-exit-advert" ;; esac
     # With pf the fips firewall is not a service but the fips-ui anchor: its buttons act on pf.
     if [[ "$unit" == fips-firewall && "$(fw_backend)" == pf ]]; then
       pf_fw_action "$action"
@@ -1805,6 +1914,95 @@ case "$cmd" in
       out=$("$script" remove "$addr" 2>&1) || die "${out:-fips-exit remove failed}"
     fi
     printf '{"ok":true,"detail":%s}\n' "$(json_escape "$out")"
+    ;;
+
+  exit-install|exit-update)
+    $NIXOS && die "on NixOS, install fips-exit through the NixOS configuration (units and /usr/local are not writable here)"
+    [[ "$OS" == Linux ]] || die "fips-exit runs on Linux only"
+    take_lock
+    tag=${2:-}
+    [[ "$SM" == systemd || ${FIPS_UI_HELPER_TEST:-0} == 1 ]] || die "installing fips-exit from here needs systemd (its units); this system runs $SM: see fips-exit's README"
+    if [[ "$cmd" == exit-update ]]; then
+      [[ -x "$EXIT_SBIN/fips-exitd" ]] || die "fips-exit is not installed here ($EXIT_SBIN/fips-exitd): install it first"
+    else
+      exit_prereqs
+    fi
+    exit_fetch "$tag"
+    # The units that run now are restarted with the new programs; the payment service after the daemon, whose
+    # socket it opens.
+    was=()
+    for u in fips-exit.service fips-exit-payd.service; do [[ "$SM" == systemd ]] && svc_active "$u" && was+=("$u"); done
+    trap '' INT TERM HUP
+    exit_put "$RF_DIR"
+    ver=${RF_TAG#v}
+    if [[ "$cmd" == exit-install ]]; then
+      if [[ "$SM" == systemd ]]; then
+        systemctl enable fips-exit.service >&2 9>&- || true
+        if ! exit_restart fips-exit.service; then
+          printf '{"ok":false,"error":%s,"version":%s,"detail":%s}\n' "$(json_escape "fips-exit.service did not start (the programs and units are installed)")" "$(json_escape "$ver")" "$(json_escape "$(journalctl -u fips-exit.service -n 15 --no-pager -o cat 2>/dev/null | tail -c 2000)")"; exit 0
+        fi
+      fi
+      a=false; [[ "$SM" == systemd ]] && svc_active fips-exit.service && a=true
+      printf '{"ok":true,"version":%s,"active":%s}\n' "$(json_escape "$ver")" "$a"
+      exit 0
+    fi
+    restarted=() failed=""
+    for u in "${was[@]}"; do if exit_restart "$u"; then restarted+=("${u%.service}"); else failed=$u; break; fi; done
+    if [[ -n "$failed" ]]; then
+      printf '{"ok":false,"error":%s,"version":%s,"detail":%s}\n' "$(json_escape "$failed did not come back up after the update to $ver")" "$(json_escape "$ver")" "$(json_escape "$(journalctl -u "$failed" -n 15 --no-pager -o cat 2>/dev/null | tail -c 2000)")"; exit 0
+    fi
+    list=""; for u in "${restarted[@]}"; do list+="${list:+,}$(json_escape "$u")"; done
+    printf '{"ok":true,"version":%s,"restarted":[%s]}\n' "$(json_escape "$ver")" "$list"
+    ;;
+
+  exit-config-apply)
+    take_lock
+    shift; base=""; units=()
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --base) [[ "${2:-}" =~ ^([0-9a-f]{64}|none)$ ]] || die "--base needs a sha256 or none"; base=$2; shift ;;
+        --restart)
+          IFS=, read -r -a units <<<"${2:-}"; shift
+          for u in "${units[@]}"; do [[ "$u" == fips-exit || "$u" == fips-exit-payd ]] || die "--restart takes fips-exit and fips-exit-payd"; done ;;
+        *) die "usage: exit-config-apply --base <sha256|none> [--restart fips-exit,fips-exit-payd]" ;;
+      esac
+      shift
+    done
+    [[ -n "$base" ]] || die "--base is required"
+    dest="$EXIT_ETC/config"
+    tmp=$(mktemp); errf=$(mktemp); prev=""; trap 'rm -f "$tmp" "$errf"' EXIT
+    read_stdin_limited "$tmp" "$MAX_EXIT_CONFIG_BYTES"
+    [[ ! -L "$dest" ]] || die "$dest is a symbolic link; edit it from a shell"
+    if ! python3 -I -c "$EXIT_CONFIG_PY" "$tmp" "$dest" "$EXIT_KEYS" >"$errf" 2>&1; then
+      printf '{"ok":false,"error":"these settings cannot be written","detail":%s}\n' "$(json_escape "$(head -c 2000 "$errf")")"; exit 0
+    fi
+    pubdom_check_base "$dest" "$base"
+    if [[ -f "$dest" ]] && cmp -s "$tmp" "$dest"; then printf '{"ok":true,"changed":false,"restarted":[]}\n'; exit 0; fi
+    if [[ -f "$dest" ]]; then
+      mkdir -p "$CONFIG_BACKUPS_DIR"; chmod 0700 "$CONFIG_BACKUPS_DIR"
+      prev="$CONFIG_BACKUPS_DIR/exit-config@$(date +%Y%m%d-%H%M%S)"
+      cp -p "$dest" "$prev"
+      keep_newest 20 "$CONFIG_BACKUPS_DIR"/exit-config@*
+    fi
+    trap '' INT TERM HUP
+    # 0644: the payment service runs as a dynamic user and reads it too.
+    pubdom_install "$tmp" "$dest"
+    # The units that read a changed key when they start, if they run; a unit that does not come back up gets the
+    # previous file back, and every unit restarted here is restarted again with it.
+    restarted=() failed=""
+    for u in "${units[@]}"; do
+      [[ "$SM" == systemd ]] && svc_exists "$u.service" && svc_active "$u.service" || continue
+      restarted+=("$u")
+      exit_restart "$u.service" || { failed=$u; break; }
+    done
+    if [[ -n "$failed" ]]; then
+      detail=$(journalctl -u "$failed.service" -n 15 --no-pager -o cat 2>/dev/null | tail -c 2000)
+      if [[ -n "$prev" ]]; then pubdom_install "$prev" "$dest"; else rm -f -- "$dest"; fi
+      for u in "${restarted[@]}"; do systemctl restart "$u.service" >&2 9>&- || true; done
+      printf '{"ok":false,"error":%s,"detail":%s,"restored":true}\n' "$(json_escape "$failed did not start with these settings; the previous ones are back")" "$(json_escape "$detail")"; exit 0
+    fi
+    list=""; for u in "${restarted[@]}"; do list+="${list:+,}$(json_escape "$u")"; done
+    printf '{"ok":true,"changed":true,"restarted":[%s]}\n' "$list"
     ;;
 
   pubdom-zone-apply)

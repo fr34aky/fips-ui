@@ -10,7 +10,7 @@ every change and also the admin reads that come with one (sync settings, followe
 update state).
 
 With `FIPS_UI_TOKEN` set, send `Authorization: Bearer <token>`, or `?token=<token>` where a header cannot be set
-(an `EventSource`). `?refresh=1` on `/api/admin/status`, `/api/upgrade/status`, `/api/pubdom/releases` and (for
+(an `EventSource`). `?refresh=1` on `/api/admin/status`, `/api/upgrade/status`, `/api/pubdom/releases`, `/api/exit/releases` and (for
 admins) `/api/ui-update` asks again instead of answering from the cache.
 
 **Node state**
@@ -82,8 +82,12 @@ GET  /api/upgrade/toolchain/plan      what a source build needs and how to insta
 **Exit node** ([exit-node.md](exit-node.md))
 
 ```
-GET  /api/exit/state                  the exit node (fips-exit): installed, service state, the client list
+GET  /api/exit/state                  the exit node (fips-exit): installed, version, its units, the client list, the settings file
+GET  /api/exit/settings               the settings the page edits: key, section, label, help, choices, which units read it
+GET  /api/exit/releases               newest fips-exit release (admin)
 POST /api/admin/exit/client           {who, name?}: allow a client, by npub or fips address (helper);  POST …/client/remove {who}
+POST /api/admin/exit/config           {set: {KEY: value, "" removes}, base}: /etc/fips-exit/config (helper v15)
+POST /api/admin/exit/install          {tag?};  POST /api/admin/exit/update {tag?}  (helper v15, Linux with systemd, not NixOS)
 ```
 
 **Public domains** ([public-domains.md](public-domains.md))

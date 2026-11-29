@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { ControlError, endpointExists, query } from './control.ts';
 import { PLATFORM } from './platform.ts';
-import { fetchLatestRelease } from './github.ts';
+import { releaseWatch } from './github.ts';
 
 export type PubdomSide = 'resolver' | 'server';
 
@@ -73,28 +73,9 @@ export async function fullState(): Promise<PubdomFull> {
   return { resolver, server, canInstall: PLATFORM.serviceManager === 'systemd' };
 }
 
-export interface Release { tag: string; version: string; url: string; publishedAt: string }
-export interface Releases { repo: string; latest: Release | null; error?: string; checkedAt: number }
-let releases: Releases | null = null;
-let releasesPending: Promise<Releases> | null = null;
-const RELEASE_TTL_MS = 6 * 3600_000, RELEASE_ERROR_TTL_MS = 60_000;
-
-/** The newest fips-pub-domains release, checked at most every six hours (a minute after an error) unless forced. */
-export function latestRelease(force = false, fetchJson: (repo: string) => Promise<unknown> = fetchLatestRelease): Promise<Releases> {
-  const ttl = releases?.error ? RELEASE_ERROR_TTL_MS : RELEASE_TTL_MS;
-  if (!force && releases && Date.now() - releases.checkedAt < ttl) return Promise.resolve(releases);
-  releasesPending ??= (async () => {
-    try {
-      const j = await fetchJson(RELEASE_REPO) as { tag_name?: string; html_url?: string; published_at?: string };
-      if (!j.tag_name || !/^v\d+\.\d+\.\d+$/.test(j.tag_name)) throw new Error(`unexpected release tag ${JSON.stringify(j.tag_name)}`);
-      releases = { repo: RELEASE_REPO, latest: { tag: j.tag_name, version: j.tag_name.slice(1), url: j.html_url ?? `https://github.com/${RELEASE_REPO}/releases`, publishedAt: j.published_at ?? '' }, checkedAt: Date.now() };
-    } catch (e) {
-      releases = { repo: RELEASE_REPO, latest: releases?.latest ?? null, error: `could not check for a new fips-pub-domains release: ${(e as Error).message}`, checkedAt: Date.now() };
-    } finally { releasesPending = null; }
-    return releases!;
-  })();
-  return releasesPending;
-}
+export type { Release, Releases } from './github.ts';
+/** The newest fips-pub-domains release (server/github.ts: cached six hours, a minute after an error). */
+export const latestRelease = releaseWatch(RELEASE_REPO, 'fips-pub-domains');
 
 /**
  * Installed: a socket that answers, or configuration on disk (a stopped unit still shows its page). The socket is

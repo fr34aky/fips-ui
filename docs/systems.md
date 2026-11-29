@@ -40,7 +40,7 @@ What works beyond the read-only pages:
 | Fresh fips install | Debian/Ubuntu (.deb), other Linux with systemd (tarball), FreeBSD, macOS; pfSense once upstream publishes its package |
 | Public domains (install, update, units) | Linux with systemd (fips-pub-domains ships systemd units), not NixOS (its configuration installs them); the page reads their sockets everywhere |
 | Security scan | Linux, through the helper (v13); on NixOS without the patch checks ([security-scan.md](security-scan.md)) |
-| Exit node | where fips-exit runs, which is Linux; allowing and removing clients through the helper (v14) ([exit-node.md](exit-node.md)) |
+| Exit node | where fips-exit runs, which is Linux; clients through the helper (v14); settings, install and update from its releases through helper v15 on Linux with systemd, not NixOS ([exit-node.md](exit-node.md)) |
 | fips-ui self-update | everywhere from a git checkout; restarts itself under the services `setup-local.sh` installs; on NixOS through the flake |
 
 `deploy/setup-local.sh` installs the helper and a service on Linux with systemd, FreeBSD, pfSense and macOS; NixOS uses the flake's module; installation per system, including OpenRC, OpenWrt and Windows, is in [install.md](install.md).

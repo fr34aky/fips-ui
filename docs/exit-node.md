@@ -10,28 +10,100 @@ its own address, as a VPN server would. The clients are phones running
 ![The Exit node page](screenshots/exit-node.png)
 
 When fips-ui finds `fips-exit` on the node (`/usr/local/sbin/fips-exit` and `fips-exitd`), an **Exit
-node** page appears in the sidebar. Viewers see:
+node** page appears in the sidebar. It is there for an admin on a node without fips-exit too, when fips-ui
+could install it here (Linux with systemd, not NixOS). Viewers see:
 
 - whether the `fips-exit` service is running and whether it starts at boot;
+- the version installed and the newest release (admins);
 - the client list: each client's name, its mesh address, and its IPv4 address inside the tunnel. A
   client marked **not served** has the same tunnel address as an earlier one on the list (the address
   is derived from 22 bits of the mesh address, so this is possible though rare); the exit serves the
-  first and leaves the second out until one of them is removed.
+  first and leaves the second out until one of them is removed;
+- the settings in `/etc/fips-exit/config`, and whether the payment service and the advert run.
 
 Admins also get:
 
+- **Install** fips-exit on a node without it, and **update** it when a newer release is out (below).
 - **Allow** a client, by npub or by mesh address (`fd…`), with an optional one-word name. On a fips2go
   phone the npub to enter is shown under Overview → Internet route → *This phone*. The change applies at
   once; nothing restarts.
 - **Remove** a client. It is cut off at once.
-- **Start**, **stop**, **restart** the service, and whether it starts at boot.
+- **Start**, **stop**, **restart** the service, and whether it starts at boot; the same for the payment
+  service (`fips-exit-payd`) and the advert's timer (`fips-exit-advert.timer`, which publishes two minutes
+  after it starts and then hourly).
+- **Settings**: the keys fips-exit's own docs describe, as a form (below).
+
+![Settings, and an update on offer](screenshots/exit-node-settings.png)
+
+## Installing and updating
+
+fips-ui installs fips-exit from its [releases](https://github.com/fr34aky/fips-exit/releases). These are the
+exit built for Linux on x86_64 and aarch64, `fips-exit-<version>-<target>.tar.gz`, with a `SHA256SUMS`.
+The helper downloads the archive for this machine and checks it against `SHA256SUMS`. It also checks that
+the archive's `fips-exitd --version` is the release's version. Then it installs:
+
+| What | Where |
+| ---- | ----- |
+| `fips-exitd`, `fips-exit-payd`, the `fips-exit` script | `/usr/local/sbin`, root's, 0755, each replaced atomically |
+| `fips-exit.service`, `fips-exit-payd.service`, `fips-exit-advert.service`, `fips-exit-advert.timer` | `/etc/systemd/system` |
+| the group `fips-exit` (the payment service reaches the daemon's socket through it) | created if missing |
+
+This is what fips-exit's `install.sh` puts there. **Install** then enables and starts `fips-exit.service`,
+which serves nobody until a client is allowed; the payment service and the advert stay off. It refuses to
+start when Python 3, iproute2 (`ip`) or nftables (`nft`) is missing, or fips is not a systemd service here.
+**Update** replaces the same files and restarts whichever of `fips-exit` and `fips-exit-payd` was running.
+Clients lose their connections for a moment. The client list and the settings are not touched.
+
+A daemon built from a checkout before fips-exit had releases does not say its version. The page shows it
+as *built from source* and offers the newest release in its place.
+
+The repository is fixed (`fr34aky/fips-exit`): nothing a caller sends reaches the helper's choice of where to
+download from.
+
+## Settings
+
+The form edits `/etc/fips-exit/config`, the file fips-exit and its payment service read, with the keys
+fips-exit's [Running an exit](https://github.com/fr34aky/fips-exit/blob/main/docs/running-an-exit.md#clients-and-settings),
+[Selling access](https://github.com/fr34aky/fips-exit/blob/main/docs/selling-access.md) and
+[Being found](https://github.com/fr34aky/fips-exit/blob/main/docs/being-found.md) pages describe:
+
+| Section | Keys |
+| ------- | ---- |
+| Network | `WAN`, `MESH_IF`, `TUN`, `BLOCK_CIDRS`, `DNS_UPSTREAMS` |
+| Access | `ACCESS` (`allow-list` or `paid`), `CLIENT_COUNTS` |
+| Selling access | `PRICE_MSAT_PER_GB`, `PACKAGES`, `MINTS`, `PAY_PORT`, `WALLET_CAP`, `SWEEP_TO`, `SWEEP_ABOVE`, `CHANNEL_MINTS` |
+| Being found | `ADVERT_RELAYS`, `ADVERT_NAME`, `ADVERT_ABOUT`, `COUNTRY` |
+
+An empty field takes fips-exit's default and removes the key's line. Saving rewrites only the lines of the
+keys that changed. Comments, blank lines and keys the page does not edit stay as they are; the page lists
+the latter. They include `FIPS_FIREWALL` and `FIPS_KEY`, which name files the script reads as root, so
+those are edited from a shell.
+
+The units that read a changed key when they start are restarted, if they run: `fips-exit` for the network
+and access keys and `PAY_PORT`, `fips-exit-payd` for the selling keys, the advert's name and country, and
+`ACCESS`. The relays are read at each advert. If a restarted unit does not come back up (fips-exit-payd
+refuses a price or a package it cannot take, say), the previous file is put back and the units are
+restarted with it; the page shows the unit's last journal lines.
+
+The values are checked twice. The web backend checks them against what each key takes (an interface name,
+networks, a port, `wss://` relays, two capital letters for the country). The helper then checks every new
+or changed line: it must be `KEY=value` for one of the keys above, with a plain value or one in double
+quotes holding no `"`, `\`, `$` or backtick. That keeps the file one that fips-exit's script, its payment
+service and systemd's `EnvironmentFile=` all read the same way. Since systemd hands the file to fips-exitd
+(root) as its environment, nothing outside the list can be added: no `LD_PRELOAD`, no `PATH`. A file
+changed from a shell since the page read it is refused, not overwritten. The previous file is kept under
+the helper's config backups (`/var/lib/fips-ui/config-backups/exit-config@<time>`, the newest 20).
+
+Selling access moves real money. The wallet's seed is `/var/lib/fips-exit-payd/seed`, which fips-ui never
+reads. Read fips-exit's [Selling access](https://github.com/fr34aky/fips-exit/blob/main/docs/selling-access.md)
+before setting `ACCESS=paid`.
 
 ## What it changes on the node
 
-Nothing by itself: fips-ui never writes fips-exit's files. Reading is unprivileged — the client list
-(`/etc/fips-exit/clients`) is world-readable and the service state comes from `systemctl show`.
-Changes go through the privileged helper (see [upgrade.md](upgrade.md) for that model), which gained
-two verbs in **helper v14**:
+Reading is unprivileged: the client list (`/etc/fips-exit/clients`) and the settings
+(`/etc/fips-exit/config`) are world-readable, the service state comes from `systemctl show`, and the version
+from `fips-exitd --version`. Changes go through the privileged helper (see [upgrade.md](upgrade.md) for that
+model). **Helper v14** has the client verbs:
 
 ```text
 fips-ui-helper exit-add <fd-address> [name]    runs: fips-exit add <fd-address> [name]
@@ -44,12 +116,22 @@ dash or underscore, at most 40 characters. An npub typed in the page is turned i
 web backend (`fipsctl address`); the helper only ever sees the address. `fips-exit` itself then saves
 the list and applies the routes, NAT and firewall rules, as it does from a shell.
 
-After updating fips-ui, run `sudo ./deploy/setup-local.sh` once to install helper v14. Until then the
-page shows the state and says what is missing.
+**Helper v15** adds the rest:
+
+```text
+fips-ui-helper exit-install [vX.Y.Z]                                 install a release, enable and start fips-exit
+fips-ui-helper exit-update [vX.Y.Z]                                  replace an installed exit with a release
+fips-ui-helper exit-config-apply --base <sha256|none> [--restart fips-exit,fips-exit-payd]   <- the file on stdin
+```
+
+and `fips-exit-payd` and `fips-exit-advert` (its timer) as units for `service`.
+
+After updating fips-ui, run `sudo ./deploy/setup-local.sh` once to install the helper. Until then the page
+shows the state and says what is missing.
 
 ## What an operator should know
 
-The page manages the list. What an exit node means for the machine and its network is fips-exit's
+The page manages the exit. What an exit node means for the machine and its network is fips-exit's
 subject, and its [Running an exit](https://github.com/fr34aky/fips-exit/blob/main/docs/running-an-exit.md#what-the-operator-and-the-client-should-know)
 page says it plainly: the operator sees the clients' traffic, the internet sees the
 exit's address, and a client reaches the public internet only (not this host, another client, or the
@@ -61,11 +143,18 @@ fips2go share. It is for display; the exit derives its own.
 ## API
 
 ```text
-GET  /api/exit/state                  {installed, unit: {active, enabled} | null, clients: [{address, inner, name, served}], clientsFile, error?}
+GET  /api/exit/state                  {installed, unit, payd, advert: {active, enabled} | null, version, clients: [{address, inner, name, served}], clientsFile, config: {path, base, values, other, error?}, canInstall, error?}
+GET  /api/exit/settings               [{key, section, label, help, placeholder?, choices?, readers}]
+GET  /api/exit/releases               {repo, latest: {tag, version, url, publishedAt} | null, error?}   (admin; ?refresh=1)
 POST /api/admin/exit/client           {who, name?}   who: an npub or a fips address
 POST /api/admin/exit/client/remove    {who}
-POST /api/admin/service               {unit: "fips-exit", action}
+POST /api/admin/exit/config           {set: {KEY: value}, base}   "" removes a key; base: the config's sha256 from /api/exit/state
+POST /api/admin/exit/install          {tag?}
+POST /api/admin/exit/update           {tag?}
+POST /api/admin/service               {unit: "fips-exit" | "fips-exit-payd" | "fips-exit-advert", action}
 ```
 
-The read is open to every role; the writes need the admin role, are refused on a read-only instance,
-and answer 409 while the installed helper is older than v14.
+The reads are open to every role, except the releases, which are a request to GitHub. The writes need the
+admin role, are refused on a read-only instance, and answer 409 while the installed helper is older than
+v14 (the clients and `fips-exit`) or v15 (the rest). A rejected setting answers 400 with the reason; a
+config, install or update the helper refused answers 422 with `error` and `detail` (the unit's journal).
