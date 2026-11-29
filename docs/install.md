@@ -19,7 +19,10 @@ What `setup-local.sh` does on every supported system:
 1. Checks the preconditions before changing anything: run with sudo, `web/dist` is built, Node 22.18+, 23.6+
    or 24+.
 2. Finds node the way your login shell does (nvm, mise, volta, Homebrew) and pins the real binary, so the
-   service does not depend on shims.
+   service does not depend on shims. When that finds no node, or one older than 22.18, it loads nvm itself: nvm
+   sets itself up at the end of `~/.bashrc`, which non-interactive shells leave early on Debian and Ubuntu. If
+   node is still not found, pass it:
+   `sudo ./deploy/setup-local.sh "$USER" "$(command -v node)"`.
 3. Checks that the fips daemon is installed. If it is not, it offers to install the newest fips release with a
    persistent identity and bootstrap peers ([below](#installing-the-fips-daemon)), or leaves it for the
    Upgrade page.
