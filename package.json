@@ -8,6 +8,13 @@
     "node": ">=22.18 <23 || >=23.6"
   },
   "scripts": {
+    "predev": "node scripts/check-node.cjs",
+    "predev:server": "node scripts/check-node.cjs",
+    "predev:web": "node scripts/check-node.cjs",
+    "prebuild": "node scripts/check-node.cjs",
+    "prestart": "node scripts/check-node.cjs",
+    "preinstall:all": "node scripts/check-node.cjs",
+    "pretest": "node scripts/check-node.cjs",
     "dev": "node scripts/dev.mjs",
     "dev:server": "node --watch server/index.ts",
     "dev:web": "npm --prefix web run dev",

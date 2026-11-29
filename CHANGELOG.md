@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `npm run install:all`, `build`, `dev` (and `dev:server`, `dev:web`),
+  `start` and `test` stop at once with a clear message when Node is older
+  than 22.18 (or 23.0 to 23.5), naming the version found and where to get a
+  current one, instead of failing deep inside Vite with `does not provide an
+  export named 'styleText'` (`scripts/check-node.cjs`).
+
 ## [0.16.0] - 2026-11-25
 
 ### Added
