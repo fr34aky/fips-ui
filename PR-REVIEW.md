@@ -83,12 +83,15 @@ Read these *before* analyzing the diff:
    and that is a feature; adding one needs a stated reason. Frontend
    dependencies, system tools shelled out to, and external services
    (GitHub API, package managers) all count.
-8. **Verification.** There is no test suite yet, so the question is:
+8. **Verification.** `npm test` covers the parsing and the rules
+   that can be tested without a daemon; beyond it, the question is:
    was this exercised against a live daemon, and does the PR say
    how? For backend changes, was the endpoint hit with `curl`? For
    frontend changes, both themes and phone width?
-9. **Documentation impact.** README (env vars, API table, features),
-   `docs/upgrade.md`, and a CHANGELOG entry under `[Unreleased]`.
+9. **Documentation impact.** `docs/configuration.md` (env vars),
+   `docs/api.md` (endpoints), `docs/pages.md` (every page; the README's
+   list only for a new kind of feature), `docs/upgrade.md`, and a CHANGELOG entry under
+   `[Unreleased]`.
 10. **Security and the privilege boundary.** Any new endpoint that
     mutates state, and is it refused in read-only mode? Untrusted
     input reaching a shell (`execFile` with argument arrays, never

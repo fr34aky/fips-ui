@@ -50,7 +50,8 @@ page shows the state and says what is missing.
 ## What an operator should know
 
 The page manages the list. What an exit node means for the machine and its network is fips-exit's
-subject, and its README says it plainly: the operator sees the clients' traffic, the internet sees the
+subject, and its [Running an exit](https://github.com/fr34aky/fips-exit/blob/main/docs/running-an-exit.md#what-the-operator-and-the-client-should-know)
+page says it plainly: the operator sees the clients' traffic, the internet sees the
 exit's address, and a client reaches the public internet only (not this host, another client, or the
 exit's own LAN).
 

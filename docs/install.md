@@ -2,7 +2,8 @@
 
 fips-ui runs from a git checkout, on the same machine as the fips daemon. Everywhere the steps are the same:
 install the prerequisites, clone and build, then run it as a service. What differs per system is where the
-prerequisites come from and which service manager `deploy/setup-local.sh` sets up.
+prerequisites come from and which service manager `deploy/setup-local.sh` sets up. What fips-ui needs, and what
+works on which system, is in [systems.md](systems.md).
 
 | System | `setup-local.sh` installs | Settings file | Log | Status |
 | ------ | ------------------------- | ------------- | --- | ------ |
@@ -85,9 +86,11 @@ through the UI (sudo) they do not apply.
 ## After the setup
 
 The dashboard listens on `http://127.0.0.1:8321`. Open it from another machine through an SSH tunnel
-(`ssh -L 8321:127.0.0.1:8321 node`), or turn on [Web UI over the mesh](mesh-access.md). Settings such as
-`FIPS_UI_TOKEN` or `FIPS_UI_GITHUB_TOKEN` go into the settings file (see the README's Configuration section);
-restart the service after changing it.
+(`ssh -L 8321:127.0.0.1:8321 node`), put it behind a reverse proxy with TLS and authentication, or turn on
+[Web UI over the mesh](mesh-access.md): fips-ui then listens on the node's fips0 address and opens the port in
+the fips firewall for exactly the npubs you allow. Settings such as `FIPS_UI_TOKEN` or `FIPS_UI_GITHUB_TOKEN`
+go into the settings file ([configuration.md](configuration.md)); restart the service after changing it.
+Updates of fips-ui itself are installed from the Upgrade page ([self-update.md](self-update.md)).
 
 ## Linux with systemd
 
@@ -106,8 +109,30 @@ Distribution packages of Node are often older than 22.18 (Debian 12 ships 18, Ub
 use nodesource, nvm or mise there. `python3` with PyYAML is only needed for the configuration editor, `nft` only
 for the firewall and Web UI over the mesh.
 
-Manage it with `sudo systemctl restart fips-ui`, logs with `journalctl -u fips-ui -f`. A dedicated service
-account instead of your own user is described in the README (Running as a service).
+Manage it with `sudo systemctl restart fips-ui`, logs with `journalctl -u fips-ui -f`.
+
+For a dedicated service account instead of your own user, by hand, from the built checkout:
+
+```sh
+sudo useradd -r -m -d /home/fips-ui -s /usr/sbin/nologin -G fips,systemd-journal fips-ui
+sudo mkdir -p /opt/fips-ui && sudo cp -r . /opt/fips-ui && sudo chown -R fips-ui: /opt/fips-ui
+sudo cp deploy/fips-ui.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now fips-ui
+```
+
+The account needs its home: fips-ui keeps its settings in `~/.config/fips-ui` and the work of daemon upgrades
+in `~/.local/share/fips-ui`. The unit runs `/usr/bin/node`; when that is missing or older than 22.18 (Debian and
+Ubuntu), point it at a Node the `fips-ui` user can run, not one from nvm or mise in your own home, with
+`sudo systemctl edit fips-ui`:
+
+```ini
+[Service]
+ExecStart=
+ExecStart=/usr/local/bin/node server/index.ts
+```
+
+This installs no helper. For node management, install it for that user:
+`sudo ./deploy/install-upgrade-helper.sh fips-ui`.
 
 ## NixOS
 
@@ -150,7 +175,7 @@ release plus its commit (`0.8.0+nix.1a2b3c4`).
 | `services.fips-ui.enable` | `false` | Run fips-ui as `fips-ui.service`. |
 | `services.fips-ui.user` | `"fips-ui"` | The user it runs as; the default is a system user. Any user is added to the `fips` and `systemd-journal` groups. |
 | `services.fips-ui.host`, `.port` | `127.0.0.1`, `8321` | Where the dashboard listens. |
-| `services.fips-ui.environment` | `{ }` | Further `FIPS_UI_*` settings (README). |
+| `services.fips-ui.environment` | `{ }` | Further `FIPS_UI_*` settings ([configuration.md](configuration.md)). |
 | `services.fips-ui.environmentFile` | `null` | A file with secrets such as `FIPS_UI_TOKEN`, read by systemd. |
 | `services.fips-ui.helper.enable` | `true` | The privileged helper, with its tools on its PATH, and one NOPASSWD sudo rule for the UI user. |
 | `services.fips-ui.meshAccess.openFirewall` | `false` | Open the dashboard's port on `fips0` in the NixOS firewall, for Web UI over the mesh. |
@@ -252,7 +277,7 @@ sudo ./deploy/setup-local.sh
 ## Other Linux (OpenRC, OpenWrt)
 
 `setup-local.sh` supports systemd only. The read-only pages, service state and logs work
-([README](../README.md#operating-systems)); node management does not. Install node, clone and build as above,
+([systems.md](systems.md#operating-systems)); node management does not. Install node, clone and build as above,
 then run fips-ui with your init system, for example on OpenRC a service that runs, as a user in the `fips`
 group, in the checkout directory:
 
