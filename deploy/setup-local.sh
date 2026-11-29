@@ -67,7 +67,13 @@ if [[ -z "$node" ]]; then
   # Resolve node the way the user's login shell would (covers mise/nvm/volta), then pin the real binary
   # so the service does not depend on shims or PATH.
   # A login shell may print greetings first (FreeBSD's fortune tips): only the last line counts.
-  node=$(sudo -u "$user" -H bash -lc 'command -v node' 2>/dev/null | tail -n 1 || true)
+  # nvm's installer sets it up at the end of ~/.bashrc, which a non-interactive shell leaves early on Debian and
+  # Ubuntu (and macOS's login bash does not read): when node is not on PATH, load nvm.sh from where nvm installs.
+  find_node='command -v node >/dev/null 2>&1 || for d in "${NVM_DIR:-}" "$HOME/.nvm" "${XDG_CONFIG_HOME:-$HOME/.config}/nvm"; do
+    [ -n "$d" ] && [ -s "$d/nvm.sh" ] && { export NVM_DIR="$d"; . "$d/nvm.sh" >/dev/null 2>&1; break; }
+  done
+  command -v node'
+  node=$(sudo -u "$user" -H bash -lc "$find_node" 2>/dev/null | tail -n 1 || true)
   [[ "$node" == /* && -x "$node" ]] || node=""
   [[ -n "$node" ]] || for c in /usr/bin/node /usr/local/bin/node /opt/homebrew/bin/node; do [[ -x "$c" ]] && { node=$c; break; }; done
 fi

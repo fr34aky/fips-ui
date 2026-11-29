@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `setup-local.sh` finds a Node installed with nvm on Debian and Ubuntu.
+  nvm sets itself up at the end of `~/.bashrc`, which the login shell the
+  script asks for node leaves early, so it stopped with "node not found"
+  unless the binary was passed by hand. It now loads `nvm.sh` from
+  `$NVM_DIR`, `~/.nvm` or `~/.config/nvm` when node is not on PATH.
+
 ### Changed
 
 - `npm run install:all`, `build`, `dev` (and `dev:server`, `dev:web`),
