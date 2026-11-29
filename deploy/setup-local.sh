@@ -68,12 +68,23 @@ if [[ -z "$node" ]]; then
   # so the service does not depend on shims or PATH.
   # A login shell may print greetings first (FreeBSD's fortune tips): only the last line counts.
   # nvm's installer sets it up at the end of ~/.bashrc, which a non-interactive shell leaves early on Debian and
-  # Ubuntu (and macOS's login bash does not read): when node is not on PATH, load nvm.sh from where nvm installs.
-  find_node='command -v node >/dev/null 2>&1 || for d in "${NVM_DIR:-}" "$HOME/.nvm" "${XDG_CONFIG_HOME:-$HOME/.config}/nvm"; do
-    [ -n "$d" ] && [ -s "$d/nvm.sh" ] && { export NVM_DIR="$d"; . "$d/nvm.sh" >/dev/null 2>&1; break; }
+  # Ubuntu (and macOS's login bash does not read). So when PATH has no node, or only one too old for
+  # scripts/check-node.cjs (a distribution's 18 next to nvm's 24), load nvm.sh from where nvm installs it: the
+  # installer's NVM_DIR, ~/.nvm, ~/.config/nvm, or the Homebrew and Arch packages (versions in ~/.nvm). Its
+  # default alias, else the newest installed. type -P, not command -v: a lazy-load function named node is no
+  # binary. From $HOME, so no .nvmrc above the caller's directory picks the version.
+  find_node='cd "$HOME" 2>/dev/null; ok() { type -P node >/dev/null && node "$1" >/dev/null 2>&1; }
+  dir=${NVM_DIR:-}
+  ok "$1" || for f in "${dir:+$dir/nvm.sh}" "$HOME/.nvm/nvm.sh" "${XDG_CONFIG_HOME:-$HOME/.config}/nvm/nvm.sh" \
+      /opt/homebrew/opt/nvm/nvm.sh /usr/local/opt/nvm/nvm.sh /usr/share/nvm/nvm.sh; do
+    [ -n "$f" ] && [ -s "$f" ] || continue
+    case $f in /opt/*|/usr/*) export NVM_DIR="${dir:-$HOME/.nvm}" ;; *) export NVM_DIR="${f%/nvm.sh}" ;; esac
+    . "$f" >/dev/null 2>&1
+    ok "$1" || nvm use --silent node >/dev/null 2>&1
+    ok "$1" && break
   done
-  command -v node'
-  node=$(sudo -u "$user" -H bash -lc "$find_node" 2>/dev/null | tail -n 1 || true)
+  type -P node'
+  node=$(sudo -u "$user" -H bash -lc "$find_node" find-node "$here/scripts/check-node.cjs" 2>/dev/null | tail -n 1 || true)
   [[ "$node" == /* && -x "$node" ]] || node=""
   [[ -n "$node" ]] || for c in /usr/bin/node /usr/local/bin/node /opt/homebrew/bin/node; do [[ -x "$c" ]] && { node=$c; break; }; done
 fi
@@ -83,7 +94,7 @@ node=$(realpath_of "$node")
 ver=$("$node" -v 2>/dev/null | sed 's/^v//') || fail "$node -v failed"
 IFS=. read -r maj min _ <<<"$ver"
 # Node strips TypeScript without a flag from 22.18 and 23.6 (and every 24+); earlier 22.x/23.x need --experimental-strip-types.
-(( maj >= 24 || (maj == 23 && min >= 6) || (maj == 22 && min >= 18) )) || fail "node $ver at $node is too old; 22.18+, 23.6+ or 24+ is required (unflagged TypeScript type stripping)"
+(( maj >= 24 || (maj == 23 && min >= 6) || (maj == 22 && min >= 18) )) || fail "node $ver at $node is too old; 22.18+, 23.6+ or 24+ is required (unflagged TypeScript type stripping). Pass a newer one as the second argument: $0 $user /path/to/node"
 [[ "$node" =~ [[:space:]%] ]] && fail "node path '$node' contains whitespace or '%'"
 # node's own directory first on PATH: npm (self-update) lives next to it when node comes from nvm, mise or a tarball.
 svc_path="$(dirname "$node"):/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"

@@ -12,8 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `setup-local.sh` finds a Node installed with nvm on Debian and Ubuntu.
   nvm sets itself up at the end of `~/.bashrc`, which the login shell the
   script asks for node leaves early, so it stopped with "node not found"
-  unless the binary was passed by hand. It now loads `nvm.sh` from
-  `$NVM_DIR`, `~/.nvm` or `~/.config/nvm` when node is not on PATH.
+  unless the binary was passed by hand. When PATH has no node, or only one
+  too old (a distribution's 18 next to nvm's 24), it now loads `nvm.sh`
+  from `$NVM_DIR`, `~/.nvm`, `~/.config/nvm` or the Homebrew and Arch nvm
+  packages, and takes nvm's default Node. The "too old" error now says to
+  pass a newer node as the second argument.
 
 ### Changed
 
