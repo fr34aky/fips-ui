@@ -74,6 +74,7 @@ scripts/
   fips-ui-helper     the privileged helper (the only root-capable code)
   smoke-test.mjs     checks a running fips-ui (CI, or by hand);  smoke-install-daemon.mjs  a fresh install through the API
   dev.mjs            API and Vite dev servers side by side
+  mirror-ngit-prs.sh pull requests opened on the Nostr mirror, pushed to a GitHub fork (docs/nostr-mirror.md)
 deploy/
   setup-local.sh     helper + service on Linux with systemd, FreeBSD, pfSense, macOS (and fips itself if missing)
   install-fips.sh    fresh fips install on its own;  install-upgrade-helper.sh  the helper and its sudoers rule
@@ -133,7 +134,7 @@ npm run build                        # tsc -b (strict) + vite build
 npm --prefix web run lint            # oxlint
 npm test                             # unit tests (test/)
 node --check server/index.ts         # server parses under type stripping
-bash -n scripts/fips-ui-helper deploy/*.sh
+bash -n scripts/fips-ui-helper scripts/mirror-ngit-prs.sh deploy/*.sh
 ```
 
 Then exercise the change against a live daemon. For UI changes,
@@ -210,6 +211,8 @@ Pushing the tag runs [`.github/workflows/release.yml`](.github/workflows/release
    with a warning if `[Unreleased]` changed after the tag).
 
 Nodes see the new release on their next check ([docs/self-update.md](docs/self-update.md)).
+Once the bot's commit is on `main`, bring the Nostr mirror up to it with
+`ngit sync` ([docs/nostr-mirror.md](docs/nostr-mirror.md)).
 
 The version comes from the tag: a git checkout reports the tag it is on
 (`0.8.0`), or the last tag and the commits after it (`0.8.0+3`), as
@@ -244,6 +247,8 @@ closed without human review.
 
 - **GitHub issues** — bugs, feature requests, design discussion.
 - **GitHub PRs** — discussion specific to a change in flight.
+- **ngit** — the repository is mirrored on Nostr, where PRs can be
+  opened too ([docs/nostr-mirror.md](docs/nostr-mirror.md)).
 
 For anything about the FIPS protocol or daemon itself, go upstream to
 [jmcorgan/fips](https://github.com/jmcorgan/fips); this project only
