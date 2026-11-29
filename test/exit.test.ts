@@ -90,7 +90,7 @@ test('values are checked before the helper sees them', () => {
   for (const [k, v] of [['WAN', 'eth0'], ['ACCESS', 'paid'], ['CLIENT_COUNTS', 'on'], ['BLOCK_CIDRS', '192.0.2.0/24, 2001:db8::/32 10.1.2.3'], ['DNS_UPSTREAMS', 'off'], ['DNS_UPSTREAMS', '9.9.9.9 2620:fe::fe'],
     ['PRICE_MSAT_PER_GB', '2000000'], ['PACKAGES', '1gb:1GB:1500:30 10gb:10GB:12000:90'], ['MINTS', 'https://mint.example.org'], ['PAY_PORT', '5170'], ['COUNTRY', 'CH'],
     ['ADVERT_RELAYS', 'wss://relay.damus.io wss://nos.lol'], ['ADVERT_NAME', "Andre's exit"], ['SWEEP_TO', 'me@wallet.example'], ['WAN', '']]) assert.equal(checkSetting(k, v), null, `${k}=${v}`);
-  for (const [k, v] of [['FIPS_KEY', '/etc/shadow'], ['LD_PRELOAD', '/tmp/x.so'], ['ADVERT_NAME', 'a"b'], ['ADVERT_NAME', 'a$(id)'], ['ADVERT_ABOUT', 'two\nlines'], ['ADVERT_ABOUT', 'back\\slash'],
+  for (const [k, v] of [['FIPS_KEY', '/etc/shadow'], ['LD_PRELOAD', '/tmp/x.so'], ['TUN', 'exit0'], ['ADVERT_NAME', 'a"b'], ['ADVERT_NAME', 'a$(id)'], ['ADVERT_ABOUT', 'two\nlines'], ['ADVERT_ABOUT', 'back\\slash'],
     ['ACCESS', 'open'], ['CLIENT_COUNTS', 'yes'], ['WAN', 'eth 0'], ['WAN', 'a-very-long-interface'], ['BLOCK_CIDRS', '10.0.0.0/33'], ['BLOCK_CIDRS', 'lan'], ['DNS_UPSTREAMS', 'dns.example'],
     ['PRICE_MSAT_PER_GB', '0'], ['PAY_PORT', '80'], ['PACKAGES', '1gb'], ['MINTS', 'ftp://m.example'], ['MINTS', 'https://a https://b https://c https://d https://e'], ['COUNTRY', 'ch'],
     ['ADVERT_RELAYS', 'https://relay.example'], ['ADVERT_NAME', 'x'.repeat(41)], ['SWEEP_TO', 'two words']]) assert.notEqual(checkSetting(k, v), null, `${k}=${v}`);

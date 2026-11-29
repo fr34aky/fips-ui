@@ -492,15 +492,21 @@ export function createAdminHandler(opts: AdminOptions) {
           changes[key] = v;
         }
         await requireExitHelper('changing the exit node\'s settings');
+        // A restart of fips-exit (which requires fips) in the middle of a fips upgrade would fail and roll back.
+        const busy = opts.busy();
+        if (busy) throw new Conflict(busy);
         const cur = await readConfig();
         if (cur.error) throw new Conflict(`${cur.path} cannot be read: ${cur.error}`);
         if (cur.base !== base) throw new Conflict(`${cur.path} changed since it was read; reload and make the change again`);
-        const next = renderConfig(cur.text || '# fips-exit settings: https://github.com/fr34aky/fips-exit/blob/main/docs/running-an-exit.md\n', changes);
+        // A file left without a line still gets one: the helper takes no empty input.
+        const header = '# fips-exit settings: https://github.com/fr34aky/fips-exit/blob/main/docs/running-an-exit.md\n';
+        const next = renderConfig(cur.text || header, changes) || header;
         const before = parseConfig(cur.text), after = parseConfig(next);
         const changed = Object.keys(changes).filter((k) => (before[k] ?? '') !== (after[k] ?? ''));
         if (!changed.length && cur.base !== 'none') { sendJson(res, 200, { ok: true, changed: false, restarted: [] }); return true; }
         const restart = readersOf(changed);
-        const result = await helperJson<Record<string, unknown>>(['exit-config-apply', '--base', base, ...(restart.length ? ['--restart', restart.join(',')] : [])], next, HELPER_RESTART_TIMEOUT);
+        // Up to two restarts of each unit (the change, and the rollback), each up to systemd's stop timeout.
+        const result = await helperJson<Record<string, unknown>>(['exit-config-apply', '--base', base, ...(restart.length ? ['--restart', restart.join(',')] : [])], next, 10 * 60_000);
         sendJson(res, result.ok ? 200 : 422, { ...result, keys: changed }); return true;
       }
       if (sub === '/service') {

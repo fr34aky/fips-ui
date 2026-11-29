@@ -372,8 +372,9 @@ EXIT_RELEASES=https://github.com/fr34aky/fips-exit/releases
 EXIT_PROGRAMS=(fips-exitd fips-exit-payd fips-exit)
 EXIT_UNIT_FILES=(fips-exit.service fips-exit-payd.service fips-exit-advert.service fips-exit-advert.timer)
 # The keys of /etc/fips-exit/config a new or changed line may set: server/exit.ts's EXIT_SETTINGS (a test holds
-# the two lists equal). Not FIPS_FIREWALL or FIPS_KEY, which name files the script reads as root.
-EXIT_KEYS='WAN MESH_IF TUN BLOCK_CIDRS DNS_UPSTREAMS ACCESS CLIENT_COUNTS PRICE_MSAT_PER_GB PACKAGES MINTS PAY_PORT WALLET_CAP SWEEP_TO SWEEP_ABOVE CHANNEL_MINTS ADVERT_RELAYS ADVERT_NAME ADVERT_ABOUT COUNTRY'
+# the two lists equal). Not FIPS_FIREWALL or FIPS_KEY, which name files the script reads as root, nor TUN, which
+# fips-exitd does not follow (its device is fipsexit0).
+EXIT_KEYS='WAN MESH_IF BLOCK_CIDRS DNS_UPSTREAMS ACCESS CLIENT_COUNTS PRICE_MSAT_PER_GB PACKAGES MINTS PAY_PORT WALLET_CAP SWEEP_TO SWEEP_ABOVE CHANNEL_MINTS ADVERT_RELAYS ADVERT_NAME ADVERT_ABOUT COUNTRY'
 MAX_EXIT_CONFIG_BYTES=65536
 # Keys whose values never leave this script, matched case-insensitively against the whole key.
 SECRET_KEYS='nsec|control_auth|secret|secret_key|private_key|password|passphrase|token|api_key|auth_token|psk|preshared_key|mnemonic|seed'
@@ -1148,8 +1149,6 @@ exit_fetch() { # <tag|"">
   release_fetch "$EXIT_RELEASES" fips-exit "$1"
   for f in "${EXIT_PROGRAMS[@]}"; do [[ -f "$RF_DIR/$f" && ! -L "$RF_DIR/$f" && -x "$RF_DIR/$f" ]] || die "the archive has no $f where expected"; done
   for f in "${EXIT_UNIT_FILES[@]}"; do [[ -f "$RF_DIR/$f" && ! -L "$RF_DIR/$f" ]] || die "the archive has no $f where expected"; done
-  # What is installed is what was asked for: the daemon says the release's version.
-  [[ "$("$RF_DIR/fips-exitd" --version 2>/dev/null 9>&-)" == "fips-exitd ${RF_TAG#v}" ]] || die "the archive's fips-exitd is not version ${RF_TAG#v}"
 }
 # The programs and units, each replaced atomically, as install.sh puts them; and the group the payment service
 # shares the daemon's socket through.
@@ -1157,20 +1156,27 @@ exit_put() { # <unpacked dir>
   local own=(-o 0 -g 0) f; [[ $(id -u) -eq 0 ]] || own=()
   if [[ $(id -u) -eq 0 ]] && ! getent group fips-exit >/dev/null; then groupadd --system fips-exit || die "cannot create the group fips-exit"; fi
   mkdir -p "$EXIT_SBIN" "$EXIT_UNIT_DIR"
+  # Staged beside the installed programs first: what is installed is what was asked for, the daemon saying the
+  # release's version, and it is run from there rather than from /tmp, which may be mounted noexec.
   for f in "${EXIT_PROGRAMS[@]}"; do
-    { install -m 0755 "${own[@]}" "$1/$f" "$EXIT_SBIN/$f.fips-ui.new" && mv -f "$EXIT_SBIN/$f.fips-ui.new" "$EXIT_SBIN/$f"; } || die "cannot install $EXIT_SBIN/$f"
+    install -m 0755 "${own[@]}" "$1/$f" "$EXIT_SBIN/$f.fips-ui.new" || { rm -f "$EXIT_SBIN"/*.fips-ui.new; die "cannot install $EXIT_SBIN/$f"; }
   done
+  if [[ "$("$EXIT_SBIN/fips-exitd.fips-ui.new" --version 2>/dev/null 9>&-)" != "fips-exitd ${RF_TAG#v}" ]]; then
+    rm -f "$EXIT_SBIN"/*.fips-ui.new; die "the archive's fips-exitd is not version ${RF_TAG#v}"
+  fi
+  for f in "${EXIT_PROGRAMS[@]}"; do mv -f "$EXIT_SBIN/$f.fips-ui.new" "$EXIT_SBIN/$f" || die "cannot install $EXIT_SBIN/$f"; done
   for f in "${EXIT_UNIT_FILES[@]}"; do
     { install -m 0644 "${own[@]}" "$1/$f" "$EXIT_UNIT_DIR/$f.fips-ui.new" && mv -f "$EXIT_UNIT_DIR/$f.fips-ui.new" "$EXIT_UNIT_DIR/$f"; } || die "cannot install $EXIT_UNIT_DIR/$f"
   done
   [[ "$SM" != systemd ]] || systemctl daemon-reload 9>&-
 }
-# Restart a unit and see it running two seconds later: the payment service starts at once and stops when it
-# rejects its settings. 0 when it runs.
+# Restart a unit and see it two seconds later: the payment service starts at once and stops when it rejects its
+# settings. 0 when it runs, or ended cleanly: the payment service exits 0 when ACCESS is no longer paid.
 exit_restart() { # <unit.service>
   systemctl restart "$1" >&2 9>&- || return 1
   sleep 2
-  systemctl is-active --quiet "$1"
+  systemctl is-active --quiet "$1" && return 0
+  [[ "$(systemctl show "$1" -p ActiveState --value 2>/dev/null)" == inactive && "$(systemctl show "$1" -p Result --value 2>/dev/null)" == success ]]
 }
 # Why a new /etc/fips-exit/config may not be installed, one line per reason; exit 3 then. See exit-config-apply.
 read -r -d '' EXIT_CONFIG_PY <<'PY' || true
@@ -1998,8 +2004,8 @@ case "$cmd" in
     if [[ -n "$failed" ]]; then
       detail=$(journalctl -u "$failed.service" -n 15 --no-pager -o cat 2>/dev/null | tail -c 2000)
       if [[ -n "$prev" ]]; then pubdom_install "$prev" "$dest"; else rm -f -- "$dest"; fi
-      for u in "${restarted[@]}"; do systemctl restart "$u.service" >&2 9>&- || true; done
-      printf '{"ok":false,"error":%s,"detail":%s,"restored":true}\n' "$(json_escape "$failed did not start with these settings; the previous ones are back")" "$(json_escape "$detail")"; exit 0
+      down=""; for u in "${restarted[@]}"; do exit_restart "$u.service" || down+="${down:+,}$(json_escape "$u")"; done
+      printf '{"ok":false,"error":%s,"detail":%s,"restored":true,"down":[%s]}\n' "$(json_escape "$failed did not start with these settings; the previous ones are back")" "$(json_escape "$detail")" "$down"; exit 0
     fi
     list=""; for u in "${restarted[@]}"; do list+="${list:+,}$(json_escape "$u")"; done
     printf '{"ok":true,"changed":true,"restarted":[%s]}\n' "$list"

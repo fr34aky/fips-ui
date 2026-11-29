@@ -99,13 +99,13 @@ function cidrs(v: string): string | null {
 /**
  * The settings the page edits, from fips-exit's docs (running-an-exit.md, accounts.md, selling-access.md,
  * being-found.md). Anything else in the file (FIPS_FIREWALL, FIPS_KEY, a key of a newer fips-exit) is kept as it
- * is; the helper refuses a new line for any key not here. fips-exit and its payment service check the values
+ * is; the helper refuses a new line for any key not here. Not TUN either: fips-exitd's device is fipsexit0 whatever
+ * the file says. fips-exit and its payment service check the values
  * again when they start, and the helper puts the file back if a restart then fails.
  */
 export const EXIT_SETTINGS: SettingSpec[] = [
   { key: 'WAN', section: 'network', label: 'Uplink interface', placeholder: 'the default route\'s', help: 'Where the clients\' traffic leaves this machine.', readers: ['exit'], check: ifname },
   { key: 'MESH_IF', section: 'network', label: 'Mesh interface', placeholder: 'fips0', help: 'fips\'s TUN.', readers: ['exit', 'payd'], check: ifname },
-  { key: 'TUN', section: 'network', label: 'Exit interface', placeholder: 'fipsexit0', help: 'The exit daemon\'s own TUN.', readers: ['exit'], check: ifname },
   { key: 'BLOCK_CIDRS', section: 'network', label: 'Also blocked', placeholder: 'none', help: 'Networks no client may reach, IPv4 or IPv6, beyond the private ranges that are always blocked.', readers: ['exit'], check: cidrs },
   { key: 'DNS_UPSTREAMS', section: 'network', label: 'DNS resolvers', placeholder: 'the host\'s (/etc/resolv.conf)', help: 'Where the clients\' lookups are forwarded; "off" for no DNS at all.', readers: ['exit'],
     check: (v) => v === 'off' ? null : words(v).find((a) => !net.isIP(a)) ? 'IP addresses, or off' : null },
@@ -272,9 +272,12 @@ function unitState(unit: string = EXIT_UNITS.exit): Promise<ExitUnit | null> {
   });
 }
 
-export async function state(): Promise<ExitState> {
+/** Viewers get the settings' keys only: the file names payout addresses and mints, and a viewer may be on the mesh. */
+export async function state(admin = false): Promise<ExitState> {
   const { installed, canInstall } = detect();
-  const { text: _text, ...config } = await readConfig();
+  const { text: _text, ...read } = await readConfig();
+  const values = admin ? Object.fromEntries(Object.entries(read.values).filter(([k]) => SPEC.has(k))) : {};
+  const config = { ...read, values };
   const none = { installed, unit: null, payd: null, advert: null, version: null, clients: [], clientsFile: EXIT_CLIENTS, config, canInstall };
   if (!installed) return none;
   const [unit, payd, advert, version] = await Promise.all([unitState(), unitState(EXIT_UNITS.payd), unitState(EXIT_UNITS.advert), binaryVersion(EXIT_DAEMON)]);

@@ -26,7 +26,7 @@ export interface ExitState {
 export interface ExitSetting { key: string; section: 'network' | 'access' | 'paid' | 'advert'; label: string; help: string; placeholder?: string; choices?: string[]; readers: Array<'exit' | 'payd'> }
 export interface ExitResult { ok: boolean; detail?: string; error?: string }
 export interface ExitInstallResult { ok: boolean; version?: string; active?: boolean; restarted?: string[]; error?: string; detail?: string }
-export interface ExitConfigResult { ok: boolean; changed?: boolean; restarted?: string[]; restored?: boolean; keys?: string[]; error?: string; detail?: string }
+export interface ExitConfigResult { ok: boolean; changed?: boolean; restarted?: string[]; restored?: boolean; /** units that did not come back up after the rollback either */ down?: string[]; keys?: string[]; error?: string; detail?: string }
 export interface ConfigBackup { id: string; size: number; mtime: number }
 export interface ApplyResult { ok: boolean; changed?: boolean; restarted?: boolean; backup_id?: string; rolled_back?: boolean; restored_healthy?: boolean; error?: string; journal?: string }
 export type RuleSource = { kind: 'any' } | { kind: 'npub'; npub: string; label?: string; addr?: string } | { kind: 'prefix'; prefix: string; label?: string };

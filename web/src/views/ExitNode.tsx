@@ -42,7 +42,9 @@ export function ExitNode({ readOnly, nodeManagement }: { readOnly: boolean; node
   if (st.error && !s) return <ErrorNote>{st.error}</ErrorNote>;
   if (!s) return <Skeleton className="h-40 w-full" />;
   const helperNote = (what: string) => admin && status.data && !manageOk && (
-    <ErrorNote>{what} needs helper v{EXIT_MANAGE_HELPER_VERSION} (installed: {helper?.version ? `v${helper.version}` : 'none'}). Run <code>{helperInstallCommand(helper?.serviceManager)}</code> on the node.</ErrorNote>
+    (helper?.version ?? 0) >= EXIT_MANAGE_HELPER_VERSION
+      ? <ErrorNote>{what} needs the privileged helper, which is installed but not usable: {helper?.error ?? 'it reports no node management'}.</ErrorNote>
+      : <ErrorNote>{what} needs helper v{EXIT_MANAGE_HELPER_VERSION} (installed: {helper?.version ? `v${helper.version}` : 'none'}). Run <code>{helperInstallCommand(helper?.serviceManager)}</code> on the node.</ErrorNote>
   );
   if (!s.installed) {
     const canInstall = admin && nodeManagement && s.canInstall;
@@ -122,7 +124,7 @@ export function ExitNode({ readOnly, nodeManagement }: { readOnly: boolean; node
       </div>
       <p className="text-xs text-ink-3 max-w-3xl">On a fips2go phone the npub to allow is shown under Overview → Internet route → This phone; the phone then adds this node's npub as its exit node. A change here applies at once, without restarting anything.</p>
 
-      <Settings state={s} canEdit={admin && manageOk} busy={busy} onService={svc} onSaved={() => st.refresh()} />
+      {admin && <Settings state={s} canEdit={manageOk} busy={busy} onService={svc} onSaved={() => st.refresh()} />}
 
       <ConfirmDialog open={!!confirm} onClose={() => setConfirm(null)} danger busy={busy} title="Remove this client?" confirmLabel="Remove"
         body={<p className="text-sm">{confirm?.name ? <><b>{confirm.name}</b> (<span className="mono text-xs">{confirm.address}</span>)</> : <span className="mono text-xs">{confirm?.address}</span>} is cut off at once: its open connections through this node stop.</p>}
@@ -254,7 +256,7 @@ function Settings({ state, canEdit, busy, onService, onSaved }: { state: ExitSta
           <option value="">{`default (${x.choices[0]})`}</option>
           {x.choices.map((c) => <option key={c} value={c}>{c}</option>)}
         </select>
-      : <input className={`input ${/RELAYS|MINTS|CIDRS|UPSTREAMS|PACKAGES|SWEEP_TO|WAN|_IF|TUN/.test(x.key) ? 'mono text-xs' : ''}`} value={v} disabled={!canEdit || saving} placeholder={x.placeholder ?? ''} onChange={(e) => set(x.key, e.target.value)} spellCheck={false} autoComplete="off" />;
+      : <input className={`input ${/RELAYS|MINTS|CIDRS|UPSTREAMS|PACKAGES|SWEEP_TO|WAN|_IF/.test(x.key) ? 'mono text-xs' : ''}`} value={v} disabled={!canEdit || saving} placeholder={x.placeholder ?? ''} onChange={(e) => set(x.key, e.target.value)} spellCheck={false} autoComplete="off" />;
     return (
       <label key={x.key} className="grid gap-1 content-start">
         <span className="text-xs text-ink-3 flex items-center gap-2">{x.label} <span className="mono">{x.key}</span>{changed && <Chip tone="accent" dot={false}>changed</Chip>}</span>
@@ -285,7 +287,7 @@ function Settings({ state, canEdit, busy, onService, onSaved }: { state: ExitSta
     </div>}>
       {cfg.error && <ErrorNote>{cfg.path} could not be read: {cfg.error}</ErrorNote>}
       <ResultNote r={result} />
-      {result?.restored && <p className="text-xs text-ink-3 mt-1">Nothing was changed: the previous settings are back in place and running.</p>}
+      {result?.restored && <p className="text-xs text-ink-3 mt-1">The previous settings are back in place{result.down?.length ? <>, but <b>{result.down.join(' and ')}</b> did not come back up with them either: see its journal (Logs)</> : ' and running'}.</p>}
       <div className="grid gap-6 mt-1">
         {SECTIONS.map((sec) => {
           const items = specs.filter((x) => x.section === sec.id);

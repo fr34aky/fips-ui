@@ -19,7 +19,7 @@ could install it here (Linux with systemd, not NixOS). Viewers see:
   client marked **not served** has the same tunnel address as an earlier one on the list (the address
   is derived from 22 bits of the mesh address, so this is possible though rare); the exit serves the
   first and leaves the second out until one of them is removed;
-- the settings in `/etc/fips-exit/config`, and whether the payment service and the advert run.
+- whether the payment service and the advert run, and (admins) the settings in `/etc/fips-exit/config`.
 
 Admins also get:
 
@@ -69,7 +69,7 @@ fips-exit's [Running an exit](https://github.com/fr34aky/fips-exit/blob/main/doc
 
 | Section | Keys |
 | ------- | ---- |
-| Network | `WAN`, `MESH_IF`, `TUN`, `BLOCK_CIDRS`, `DNS_UPSTREAMS` |
+| Network | `WAN`, `MESH_IF`, `BLOCK_CIDRS`, `DNS_UPSTREAMS` |
 | Access | `ACCESS` (`allow-list` or `paid`), `CLIENT_COUNTS` |
 | Selling access | `PRICE_MSAT_PER_GB`, `PACKAGES`, `MINTS`, `PAY_PORT`, `WALLET_CAP`, `SWEEP_TO`, `SWEEP_ABOVE`, `CHANNEL_MINTS` |
 | Being found | `ADVERT_RELAYS`, `ADVERT_NAME`, `ADVERT_ABOUT`, `COUNTRY` |
@@ -77,13 +77,15 @@ fips-exit's [Running an exit](https://github.com/fr34aky/fips-exit/blob/main/doc
 An empty field takes fips-exit's default and removes the key's line. Saving rewrites only the lines of the
 keys that changed. Comments, blank lines and keys the page does not edit stay as they are; the page lists
 the latter. They include `FIPS_FIREWALL` and `FIPS_KEY`, which name files the script reads as root, so
-those are edited from a shell.
+those are edited from a shell, and `TUN`, which fips-exitd does not follow (its device is `fipsexit0`).
 
 The units that read a changed key when they start are restarted, if they run: `fips-exit` for the network
 and access keys and `PAY_PORT`, `fips-exit-payd` for the selling keys, the advert's name and country, and
 `ACCESS`. The relays are read at each advert. If a restarted unit does not come back up (fips-exit-payd
 refuses a price or a package it cannot take, say), the previous file is put back and the units are
-restarted with it; the page shows the unit's last journal lines.
+restarted with it; the page shows the unit's last journal lines, and says so if a unit did not come back
+up with the previous file either. The payment service exiting cleanly because `ACCESS` is no longer `paid`
+is not a failure. A save waits while a fips upgrade runs.
 
 The values are checked twice. The web backend checks them against what each key takes (an interface name,
 networks, a port, `wss://` relays, two capital letters for the country). The helper then checks every new
@@ -154,7 +156,8 @@ POST /api/admin/exit/update           {tag?}
 POST /api/admin/service               {unit: "fips-exit" | "fips-exit-payd" | "fips-exit-advert", action}
 ```
 
-The reads are open to every role, except the releases, which are a request to GitHub. The writes need the
+The reads are open to every role, except the releases, which are a request to GitHub, and the settings'
+values, which `/api/exit/state` gives admins only (the file names payout addresses and mints). The writes need the
 admin role, are refused on a read-only instance, and answer 409 while the installed helper is older than
 v14 (the clients and `fips-exit`) or v15 (the rest). A rejected setting answers 400 with the reason; a
 config, install or update the helper refused answers 422 with `error` and `detail` (the unit's journal).
