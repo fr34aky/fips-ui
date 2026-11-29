@@ -70,6 +70,7 @@ Every page in full: [docs/pages.md](docs/pages.md).
 | [docs/fleet.md](docs/fleet.md) | The Node manager: other nodes' fips-ui instances managed from this one over the mesh, standby managers for recovery |
 | [docs/exit-node.md](docs/exit-node.md) | The Exit node page: fips-exit's install and update, its services, client list and settings |
 | [docs/public-domains.md](docs/public-domains.md) | The Public domains page: fips-pub-domains' resolver and domain server, zones, installing and updating them |
+| [docs/nostr-mirror.md](docs/nostr-mirror.md) | The repository on Nostr (ngit): keeping the mirror in step, pull requests opened there |
 
 ## Development
 

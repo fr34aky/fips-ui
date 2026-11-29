@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation
+
+- The repository is mirrored on Nostr (ngit), and `docs/nostr-mirror.md`
+  says how it is kept in step and how pull requests opened there reach
+  GitHub's CI: `scripts/mirror-ngit-prs.sh` pushes them to a fork.
+
 ## [0.17.0] - 2026-11-29
 
 ### Added
