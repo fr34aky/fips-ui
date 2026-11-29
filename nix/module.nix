@@ -86,7 +86,7 @@ in
       example = {
         FIPS_UI_ALLOWED_HOSTS = "mynode.lan,mynode.fips";
       };
-      description = "Further FIPS_UI_* settings (see the README); secrets belong in environmentFile.";
+      description = "Further FIPS_UI_* settings (see docs/configuration.md); secrets belong in environmentFile.";
     };
 
     environmentFile = lib.mkOption {

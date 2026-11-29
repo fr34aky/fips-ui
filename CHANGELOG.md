@@ -26,6 +26,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   current one, instead of failing deep inside Vite with `does not provide an
   export named 'styleText'` (`scripts/check-node.cjs`).
 
+### Documentation
+
+- A short README: what fips-ui is, an install, what it does in a line
+  each, the projects it works with and a table of the documentation. The
+  rest moved to pages of their own: `docs/pages.md` (every page),
+  `docs/systems.md` (requirements, what works on which system),
+  `docs/configuration.md` (the environment variables), `docs/api.md` and
+  `docs/security-model.md`; running as a dedicated account is in
+  `docs/install.md`, the project layout in `CONTRIBUTING.md`.
+- The dedicated-account steps create the account's home, which fips-ui's
+  settings need, and say how to point the unit at a current Node.
+- `FIPS_UI_TOKEN` goes into the service's settings file on every system,
+  not only `/etc/default/fips-ui`; the security model states the
+  browser-origin checks as the server applies them.
+
 ## [0.16.0] - 2026-11-25
 
 ### Added

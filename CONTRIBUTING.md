@@ -54,6 +54,36 @@ A production build and run is:
 npm run build && npm start
 ```
 
+## Project layout
+
+```
+server/            zero-dependency Node backend (TypeScript run by Node directly)
+  index.ts           HTTP + SSE server, routing, mesh-access and restart wiring
+  control.ts         control-socket client              platform.ts, system.ts  service state, logs, host facts per OS
+  access.ts          Web UI over the mesh (npub roles, the guard)   net6.ts      IPv6 helpers
+  admin.ts           configuration, firewall, services and public-domain changes through the helper
+  hosts.ts           hosts file                         hosts-sync.ts, hosts-followers.ts  syncing names, the sync tree and roles
+  upgrade.ts         daemon upgrades and fresh installs config-merge.ts         fips.yaml template merge after upgrades
+  pubdom.ts          fips-pub-domains sockets and files github.ts               GitHub release lookups
+  self-update.ts     fips-ui's own updates              version.ts              fips-ui's version from the git tag
+  fleet.ts           the Node manager                   security.ts             the security scan
+  exit.ts            the exit node (fips-exit) state and client list
+  journal.ts, http.ts  log follower, HTTP helpers
+web/               Vite + React + Tailwind frontend: src/views/* one file per page, src/components/* shared, src/lib/* API and stores
+scripts/
+  fips-ui-helper     the privileged helper (the only root-capable code)
+  smoke-test.mjs     checks a running fips-ui (CI, or by hand);  smoke-install-daemon.mjs  a fresh install through the API
+  dev.mjs            API and Vite dev servers side by side
+deploy/
+  setup-local.sh     helper + service on Linux with systemd, FreeBSD, pfSense, macOS (and fips itself if missing)
+  install-fips.sh    fresh fips install on its own;  install-upgrade-helper.sh  the helper and its sudoers rule
+  fips-ui.service, sudoers.d/   the systemd unit and the sudoers rule template
+flake.nix, nix/    Nix package, NixOS module (services.fips-ui) and the NixOS VM test
+test/              unit tests (npm test)
+.github/workflows/ smoke.yml (every PR: Linux distributions, FreeBSD, macOS, Windows, NixOS), release.yml (tag-driven releases)
+docs/              documentation per feature, configuration, API, screenshots
+```
+
 ## Branches
 
 There is one long-lived branch, `main`. Open PRs against it. Tags mark
@@ -101,6 +131,7 @@ Run these locally and confirm they pass:
 ```bash
 npm run build                        # tsc -b (strict) + vite build
 npm --prefix web run lint            # oxlint
+npm test                             # unit tests (test/)
 node --check server/index.ts         # server parses under type stripping
 bash -n scripts/fips-ui-helper deploy/*.sh
 ```
@@ -121,7 +152,10 @@ any submission, so doing it yourself saves a round trip.
 ### Additional requirements for feature PRs
 
 - **Documentation updated alongside the code.** New environment
-  variables and endpoints go in [README.md](README.md); anything
+  variables go in [docs/configuration.md](docs/configuration.md),
+  endpoints in [docs/api.md](docs/api.md), and a new page in
+  [docs/pages.md](docs/pages.md), the complete list (the README's
+  is a summary: a line there only for a new kind of feature); anything
   touching the upgrade flow updates [docs/upgrade.md](docs/upgrade.md).
 - **A CHANGELOG entry** under `[Unreleased]`.
 - **Screenshots** in the PR body for anything visual.
@@ -219,6 +253,7 @@ renders and drives what the daemon exposes.
 
 - [PR-REVIEW.md](PR-REVIEW.md) — the review checklist.
 - [docs/upgrade.md](docs/upgrade.md) — the upgrade flow and privilege model.
-- [README.md](README.md) — features, configuration, API.
+- [docs/pages.md](docs/pages.md), [docs/configuration.md](docs/configuration.md),
+  [docs/api.md](docs/api.md) — the pages, the environment variables, the API.
 - Upstream [control-socket reference](https://github.com/jmcorgan/fips/blob/master/docs/reference/control-socket.md)
   — the contract every backend query is built on.

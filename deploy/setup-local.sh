@@ -167,7 +167,7 @@ fi
 # ---- service ----
 echo "== service"
 if $fips_group; then add_to_group "$user" fips; fi
-env_example='# Extra environment for fips-ui (see README). Keep this file mode 0600: it may hold tokens.
+env_example='# Extra environment for fips-ui (see docs/configuration.md). Keep this file mode 0600: it may hold tokens.
 #FIPS_UI_TOKEN=change-me
 #FIPS_UI_READ_ONLY=1
 #FIPS_UI_GITHUB_TOKEN='

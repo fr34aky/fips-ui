@@ -9,6 +9,6 @@ if (!(maj >= 24 || (maj === 23 && min >= 6) || (maj === 22 && min >= 18))) {
   console.error('fips-ui needs Node.js 22.18+, 23.6+ or 24+; this is ' + process.version + ' (' + process.execPath + ').');
   console.error('Distribution packages are often older (Debian 12 and Ubuntu 24.04 ship 18): install a current Node');
   console.error('from nodesource.com, or with nvm or mise. Then delete web/node_modules and run npm run install:all again.');
-  console.error('See "Requirements" in README.md, and docs/install.md for each system.');
+  console.error('See "Requirements" in docs/systems.md, and docs/install.md for each system.');
   process.exit(1);
 }
