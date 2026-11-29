@@ -47,7 +47,7 @@ Every page in full: [docs/pages.md](docs/pages.md).
 | ------- | --------------------------- |
 | [fips](https://github.com/jmcorgan/fips) | The node it shows, through the daemon's control socket. |
 | [fips2go](https://github.com/fr34aky/fips2go) | FIPS on Android. The phone can sync its Mesh names from this node, and open the dashboard over the mesh. |
-| [fips-exit](https://github.com/fr34aky/fips-exit) | Exit nodes: the Exit node page lists and edits who may use this node's exit. |
+| [fips-exit](https://github.com/fr34aky/fips-exit) | Exit nodes: the Exit node page installs and updates fips-exit, edits who may use this node's exit, and its settings. |
 | [fips-pub-domains](https://github.com/fr34aky/fips-pub-domains) | Public domain names over fips: the Public domains page installs and runs it. |
 
 ## Documentation
@@ -68,7 +68,7 @@ Every page in full: [docs/pages.md](docs/pages.md).
 | [docs/self-update.md](docs/self-update.md) | fips-ui updating itself |
 | [docs/security-scan.md](docs/security-scan.md) | The security scan: what it checks, the score, ignoring findings, the schedule |
 | [docs/fleet.md](docs/fleet.md) | The Node manager: other nodes' fips-ui instances managed from this one over the mesh, standby managers for recovery |
-| [docs/exit-node.md](docs/exit-node.md) | The Exit node page: fips-exit's service state and its client list |
+| [docs/exit-node.md](docs/exit-node.md) | The Exit node page: fips-exit's install and update, its services, client list and settings |
 | [docs/public-domains.md](docs/public-domains.md) | The Public domains page: fips-pub-domains' resolver and domain server, zones, installing and updating them |
 
 ## Development

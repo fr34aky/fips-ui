@@ -1,24 +1,30 @@
-import { useState } from 'react';
-import { Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Plus, RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
 import { Card, Chip, ConfirmDialog, Empty, ErrorNote, KV, Skeleton, StatusChip, useToast } from '../components/ui';
-import { adminApi, EXIT_HELPER_VERSION, helperInstallCommand, type ExitResult, type ExitState } from '../lib/admin';
+import { adminApi, withResult, EXIT_HELPER_VERSION, EXIT_MANAGE_HELPER_VERSION, helperInstallCommand, type ExitConfigResult, type ExitInstallResult, type ExitResult, type ExitSetting, type ExitState, type ExitUnit } from '../lib/admin';
+import type { PubdomReleases as Releases } from '../lib/types';
 import { api, usePoll } from '../lib/api';
 
 /**
- * The exit node (fips-exit): which mesh clients may send their internet traffic out through this node. Everyone
- * with access sees the list; an admin changes it, through the privileged helper.
+ * The exit node (fips-exit): which mesh clients may send their internet traffic out through this node, its
+ * settings, and the release installed. Everyone with access sees it; an admin changes it through the privileged
+ * helper, which also installs and updates fips-exit from its GitHub releases.
  */
-export function ExitNode({ readOnly }: { readOnly: boolean }) {
+export function ExitNode({ readOnly, nodeManagement }: { readOnly: boolean; nodeManagement: boolean }) {
   const toast = useToast();
+  const admin = !readOnly;
   const st = usePoll(() => api.get<ExitState>('/api/exit/state'), [], 10000);
-  const status = usePoll(() => (readOnly ? Promise.resolve(null) : adminApi.status()), [readOnly], 30000);
+  const status = usePoll(() => (admin ? adminApi.status() : Promise.resolve(null)), [admin], 30000);
+  const releases = usePoll(() => (admin ? api.get<Releases>('/api/exit/releases') : Promise.resolve(null)), [admin], 600000);
   const helper = status.data?.helper;
   const helperOk = !!helper?.available && (helper.version ?? 0) >= EXIT_HELPER_VERSION;
+  const manageOk = !!helper?.managementCapable && (helper.version ?? 0) >= EXIT_MANAGE_HELPER_VERSION;
   const [who, setWho] = useState('');
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState<null | { address: string; name: string }>(null);
   const [lastError, setLastError] = useState<string | null>(null);
+  const refreshAll = () => { st.refresh(); releases.refresh(); };
 
   const run = async (fn: () => Promise<ExitResult | unknown>, okMsg: string) => {
     setBusy(true); setLastError(null);
@@ -30,25 +36,36 @@ export function ExitNode({ readOnly }: { readOnly: boolean }) {
     finally { setBusy(false); }
   };
   const add = async () => { if (await run(() => adminApi.exitAdd(who.trim(), name.trim() || undefined), 'Client added')) { setWho(''); setName(''); } };
-  const svc = (action: 'start' | 'stop' | 'restart' | 'enable' | 'disable') => run(() => adminApi.service('fips-exit', action), `fips-exit: ${action} done`);
+  const svc = (unit: string, action: 'start' | 'stop' | 'restart' | 'enable' | 'disable') => run(() => adminApi.service(unit, action), `${unit}: ${action} done`);
 
   const s = st.data;
   if (st.error && !s) return <ErrorNote>{st.error}</ErrorNote>;
   if (!s) return <Skeleton className="h-40 w-full" />;
+  const helperNote = (what: string) => admin && status.data && !manageOk && (
+    (helper?.version ?? 0) >= EXIT_MANAGE_HELPER_VERSION
+      ? <ErrorNote>{what} needs the privileged helper, which is installed but not usable: {helper?.error ?? 'it reports no node management'}.</ErrorNote>
+      : <ErrorNote>{what} needs helper v{EXIT_MANAGE_HELPER_VERSION} (installed: {helper?.version ? `v${helper.version}` : 'none'}). Run <code>{helperInstallCommand(helper?.serviceManager)}</code> on the node.</ErrorNote>
+  );
   if (!s.installed) {
+    const canInstall = admin && nodeManagement && s.canInstall;
     return (
-      <Card title="Exit node">
-        <Empty>
-          <div className="max-w-md">
-            <p className="mb-2"><code>fips-exit</code> is not installed on this node.</p>
-            <p className="text-xs">An exit node carries the internet traffic of chosen mesh clients, such as phones running fips2go, out through this machine's connection. Install <a className="underline" href="https://github.com/fr34aky/fips-exit" target="_blank" rel="noreferrer">fips-exit</a> on the node to manage it here.</p>
-          </div>
-        </Empty>
-      </Card>
+      <div className="grid gap-4 fade-in">
+        {canInstall && helperNote('Installing fips-exit from here')}
+        {canInstall && manageOk ? <InstallCard releases={releases.data} onDone={refreshAll} /> : (
+          <Card title="Exit node">
+            <Empty>
+              <div className="max-w-md">
+                <p className="mb-2"><code>fips-exit</code> is not installed on this node.</p>
+                <p className="text-xs">An exit node carries the internet traffic of chosen mesh clients, such as phones running fips2go, out through this machine's connection. Install <a className="underline" href="https://github.com/fr34aky/fips-exit" target="_blank" rel="noreferrer">fips-exit</a> on the node to manage it here{admin && !s.canInstall ? '; installing it from this page needs Linux with systemd' : ''}.</p>
+              </div>
+            </Empty>
+          </Card>
+        )}
+      </div>
     );
   }
   const active = s.unit?.active === 'active';
-  const canChange = !readOnly && helperOk;
+  const canChange = admin && helperOk;
   const nameOk = !name.trim() || /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/.test(name.trim());
   return (
     <div className="grid gap-4 fade-in">
@@ -56,12 +73,10 @@ export function ExitNode({ readOnly }: { readOnly: boolean }) {
       {st.error && <ErrorNote>{st.error}</ErrorNote>}
       {s.error && <ErrorNote>The client list could not be read: {s.error}</ErrorNote>}
       {lastError && <div className="card px-4 py-3 text-sm" style={{ borderColor: 'rgba(208,59,59,0.5)' }}><div className="text-crit font-medium whitespace-pre-wrap">{lastError}</div></div>}
-      {!readOnly && status.data && !helperOk && (
-        <ErrorNote>Changing the exit node needs helper v{EXIT_HELPER_VERSION} (installed: {helper?.version ? `v${helper.version}` : 'none'}). Run <code>{helperInstallCommand(helper?.serviceManager)}</code> on the node.</ErrorNote>
-      )}
+      {admin && status.data && !helperOk ? helperNote('Changing the exit node') : helperNote('Editing the settings, updating fips-exit and starting its payment service or advert')}
 
       <div className="grid gap-4 lg:grid-cols-[360px_minmax(0,1fr)]">
-        <Card title="Service" actions={<button className="btn ghost icon sm" onClick={() => st.refresh()} title="Refresh"><RefreshCw size={14} /></button>}>
+        <Card title="Service" actions={<button className="btn ghost icon sm" onClick={refreshAll} title="Refresh"><RefreshCw size={14} /></button>}>
           <KV items={[
             ['fips-exit', s.unit ? <StatusChip value={s.unit.active} /> : <Chip tone="neutral">not a systemd unit</Chip>],
             ['At boot', s.unit ? <span>{s.unit.enabled}</span> : '–'],
@@ -71,14 +86,15 @@ export function ExitNode({ readOnly }: { readOnly: boolean }) {
           {canChange && s.unit && (
             <div className="flex flex-wrap gap-2 mt-3">
               {active
-                ? <><button className="btn sm" disabled={busy} onClick={() => svc('restart')}>Restart</button><button className="btn sm" disabled={busy} onClick={() => svc('stop')}>Stop</button></>
-                : <button className="btn sm primary" disabled={busy} onClick={() => svc('start')}>Start</button>}
+                ? <><button className="btn sm" disabled={busy} onClick={() => svc('fips-exit', 'restart')}>Restart</button><button className="btn sm" disabled={busy} onClick={() => svc('fips-exit', 'stop')}>Stop</button></>
+                : <button className="btn sm primary" disabled={busy} onClick={() => svc('fips-exit', 'start')}>Start</button>}
               {s.unit.enabled === 'enabled'
-                ? <button className="btn sm ghost" disabled={busy} onClick={() => svc('disable')}>Do not start at boot</button>
-                : <button className="btn sm ghost" disabled={busy} onClick={() => svc('enable')}>Start at boot</button>}
+                ? <button className="btn sm ghost" disabled={busy} onClick={() => svc('fips-exit', 'disable')}>Do not start at boot</button>
+                : <button className="btn sm ghost" disabled={busy} onClick={() => svc('fips-exit', 'enable')}>Start at boot</button>}
             </div>
           )}
           {!active && <p className="text-xs text-ink-3 mt-3">While the service is stopped no client is served. The list is kept and applied when it starts.</p>}
+          <Release version={s.version} releases={releases.data} admin={admin} canUpdate={admin && manageOk} onDone={refreshAll} />
         </Card>
 
         <Card title={`Clients (${s.clients.length})`} pad={false}>
@@ -108,9 +124,190 @@ export function ExitNode({ readOnly }: { readOnly: boolean }) {
       </div>
       <p className="text-xs text-ink-3 max-w-3xl">On a fips2go phone the npub to allow is shown under Overview → Internet route → This phone; the phone then adds this node's npub as its exit node. A change here applies at once, without restarting anything.</p>
 
+      {admin && <Settings state={s} canEdit={manageOk} busy={busy} onService={svc} onSaved={() => st.refresh()} />}
+
       <ConfirmDialog open={!!confirm} onClose={() => setConfirm(null)} danger busy={busy} title="Remove this client?" confirmLabel="Remove"
         body={<p className="text-sm">{confirm?.name ? <><b>{confirm.name}</b> (<span className="mono text-xs">{confirm.address}</span>)</> : <span className="mono text-xs">{confirm?.address}</span>} is cut off at once: its open connections through this node stop.</p>}
         onConfirm={async () => { const c = confirm; if (c && (await run(() => adminApi.exitRemove(c.address), 'Client removed'))) setConfirm(null); }} />
     </div>
+  );
+}
+
+const cmpVersion = (a: string, b: string) => { const x = a.split(/[.-]/), y = b.split(/[.-]/); for (let i = 0; i < 3; i++) { const d = (Number(x[i]) || 0) - (Number(y[i]) || 0); if (d) return d; } return 0; };
+
+function ResultNote({ r }: { r: { ok: boolean; error?: string; detail?: string } | null }) {
+  if (!r || r.ok) return null;
+  return <div className="mt-2"><ErrorNote><div>{r.error}</div>{r.detail && <pre className="mt-1 text-xs whitespace-pre-wrap">{r.detail}</pre>}</ErrorNote></div>;
+}
+
+/** The version installed, the newest release, and the update to it. */
+function Release({ version, releases, admin, canUpdate, onDone }: { version: string | null; releases: Releases | null; admin: boolean; canUpdate: boolean; onDone: () => void }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  const [result, setResult] = useState<ExitInstallResult | null>(null);
+  const latest = releases?.latest ?? null;
+  // A daemon without --version was built from a checkout before releases existed: the release is the update.
+  const newer = !!latest && (!version || cmpVersion(latest.version, version) > 0);
+  const update = async () => {
+    setBusy(true); setResult(null);
+    try {
+      const r = await withResult(adminApi.exitUpdate(latest?.tag));
+      setResult(r);
+      if (r.ok) { toast('ok', `fips-exit ${r.version} installed${r.restarted?.length ? `, ${r.restarted.join(' and ')} restarted` : ''}`); onDone(); }
+      else toast('err', r.error ?? 'Update failed');
+    } catch (e) { toast('err', (e as Error).message); }
+    finally { setBusy(false); setConfirm(false); }
+  };
+  return (
+    <div className="mt-4 pt-3 border-t border-line">
+      <KV items={[
+        ['Installed', version ? <span className="mono">{version}</span> : <span className="text-ink-3" title="fips-exitd does not say its version: it was built before fips-exit had releases">built from source</span>],
+        ['Newest release', latest ? <span className="flex items-center gap-2 flex-wrap"><a className="mono underline" href={latest.url} target="_blank" rel="noreferrer">{latest.version}</a>{newer ? <Chip tone="accent" dot={false}>{version ? 'newer' : 'release'}</Chip> : <span className="text-xs text-ink-3">up to date</span>}</span>
+          : releases?.error ? <span className="text-xs text-warn">{releases.error}</span> : admin ? <Skeleton className="h-4 w-24" /> : <span className="text-ink-3">—</span>],
+      ]} />
+      {newer && canUpdate && <button className="btn sm primary mt-3" disabled={busy} onClick={() => setConfirm(true)}>{busy ? 'Updating…' : `${version ? 'Update to' : 'Install release'} ${latest!.version}`}</button>}
+      <ResultNote r={result} />
+      <ConfirmDialog open={confirm} onClose={() => setConfirm(false)} busy={busy} title={`Update fips-exit to ${latest?.version}?`} confirmLabel="Update"
+        body={<p>The release archive is downloaded from GitHub ({releases?.repo}) and verified against its SHA256SUMS. Then <code>fips-exitd</code>, <code>fips-exit-payd</code>, the script and the units are replaced, and the services that run are restarted: clients lose their connections for a moment. The client list and the settings are not touched.</p>}
+        onConfirm={update} />
+    </div>
+  );
+}
+
+/** fips-exit is not on the node: what installing it does, and the button. */
+function InstallCard({ releases, onDone }: { releases: Releases | null; onDone: () => void }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  const [result, setResult] = useState<ExitInstallResult | null>(null);
+  const latest = releases?.latest ?? null;
+  const run = async () => {
+    setBusy(true); setResult(null);
+    try {
+      const r = await withResult(adminApi.exitInstall(latest?.tag));
+      setResult(r);
+      if (r.ok) { toast('ok', `fips-exit ${r.version} installed${r.active ? ' and running' : ''}`); onDone(); }
+      else toast('err', r.error ?? 'Install failed');
+    } catch (e) { toast('err', (e as Error).message); }
+    finally { setBusy(false); setConfirm(false); }
+  };
+  return (
+    <Card title="Install the exit node" hint={`fips-exit ${latest ? latest.version : ''} from GitHub (${releases?.repo ?? 'fr34aky/fips-exit'})`} actions={<button className="btn sm primary" disabled={busy || !latest} onClick={() => setConfirm(true)}>{busy ? 'Installing…' : `Install${latest ? ` ${latest.version}` : ''}`}</button>}>
+      <div className="text-sm text-ink-2 grid gap-2 max-w-3xl">
+        <p><a className="underline" href="https://github.com/fr34aky/fips-exit" target="_blank" rel="noreferrer">fips-exit</a> lets mesh clients you list, such as phones running fips2go, send their internet traffic out through this machine's connection, like a VPN server. It can also be found on Nostr and sell access. It needs fips running here, and Python 3, iproute2 and nftables.</p>
+        <p className="text-xs">What happens: the release archive for this machine is downloaded and verified against its SHA256SUMS. <code>fips-exitd</code>, <code>fips-exit-payd</code> and the <code>fips-exit</code> script go to <code>/usr/local/sbin</code>, the units to <code>/etc/systemd/system</code>, as fips-exit's <code>install.sh</code> puts them. <code>fips-exit.service</code> is enabled and started; it serves nobody until you allow a client here. The payment service and the advert stay off until you turn them on.</p>
+        {releases?.error && <ErrorNote>{releases.error}</ErrorNote>}
+        <ResultNote r={result} />
+      </div>
+      <ConfirmDialog open={confirm} onClose={() => setConfirm(false)} busy={busy} title={`Install fips-exit ${latest?.version ?? ''}?`} confirmLabel="Install"
+        body={<p>The exit starts at once with an empty client list, and sets its routes, NAT and firewall rules on this machine. It takes a minute.</p>}
+        onConfirm={run} />
+    </Card>
+  );
+}
+
+const SECTIONS: { id: ExitSetting['section']; title: string; hint: string }[] = [
+  { id: 'network', title: 'Network', hint: 'An empty field takes fips-exit\'s default, shown greyed.' },
+  { id: 'access', title: 'Access', hint: '' },
+  { id: 'paid', title: 'Selling access', hint: 'Read by the payment service, fips-exit-payd, when ACCESS is paid.' },
+  { id: 'advert', title: 'Being found', hint: 'The advert on Nostr that fips2go finds exits by.' },
+];
+
+/** /etc/fips-exit/config as a form: every key the page knows, the units that read them, and save. */
+function Settings({ state, canEdit, busy, onService, onSaved }: { state: ExitState; canEdit: boolean; busy: boolean; onService: (unit: string, action: 'start' | 'stop' | 'restart' | 'enable' | 'disable') => void; onSaved: () => void }) {
+  const toast = useToast();
+  const schema = usePoll(() => api.get<ExitSetting[]>('/api/exit/settings'), [], 3600_000);
+  const cfg = state.config;
+  const [draft, setDraft] = useState<Record<string, string>>({});
+  const [base, setBase] = useState(cfg.base);
+  const [saving, setSaving] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  const [result, setResult] = useState<ExitConfigResult | null>(null);
+  const dirty = Object.keys(draft).filter((k) => draft[k] !== (cfg.values[k] ?? ''));
+  // The form follows the file until something is typed; once it is, the hash stays that of the file it was typed
+  // over, so a file changed meanwhile (from a shell) is refused rather than overwritten.
+  useEffect(() => { if (!dirty.length) setBase(cfg.base); }, [cfg.base, dirty.length]);
+  const value = (k: string) => draft[k] ?? cfg.values[k] ?? '';
+  const set = (k: string, v: string) => setDraft((d) => ({ ...d, [k]: v }));
+  const specs = useMemo(() => schema.data ?? [], [schema.data]);
+  const byKey = useMemo(() => new Map(specs.map((x) => [x.key, x])), [specs]);
+  const readers = new Set(dirty.flatMap((k) => byKey.get(k)?.readers ?? []));
+  const restarts = [...(readers.has('exit') && state.unit?.active === 'active' ? ['fips-exit'] : []), ...(readers.has('payd') && state.payd?.active === 'active' ? ['fips-exit-payd'] : [])];
+  const paid = value('ACCESS') === 'paid';
+
+  const save = async () => {
+    setSaving(true); setResult(null);
+    try {
+      const r = await withResult(adminApi.exitConfig(Object.fromEntries(dirty.map((k) => [k, value(k)])), base));
+      setResult(r);
+      if (r.ok) { toast('ok', r.changed === false ? 'Nothing changed' : `Settings saved${r.restarted?.length ? `, ${r.restarted.join(' and ')} restarted` : ''}`); setDraft({}); onSaved(); }
+      else toast('err', r.error ?? 'Not saved');
+    } catch (e) { toast('err', (e as Error).message); setResult({ ok: false, error: (e as Error).message }); }
+    finally { setSaving(false); setConfirm(false); }
+  };
+
+  if (schema.error && !schema.data) return <ErrorNote>{schema.error}</ErrorNote>;
+  if (!schema.data) return <Skeleton className="h-40 w-full" />;
+  const field = (x: ExitSetting) => {
+    const v = value(x.key), changed = dirty.includes(x.key);
+    const input = x.choices
+      ? <select className="input" value={v} disabled={!canEdit || saving} onChange={(e) => set(x.key, e.target.value)}>
+          <option value="">{`default (${x.choices[0]})`}</option>
+          {x.choices.map((c) => <option key={c} value={c}>{c}</option>)}
+        </select>
+      : <input className={`input ${/RELAYS|MINTS|CIDRS|UPSTREAMS|PACKAGES|SWEEP_TO|WAN|_IF/.test(x.key) ? 'mono text-xs' : ''}`} value={v} disabled={!canEdit || saving} placeholder={x.placeholder ?? ''} onChange={(e) => set(x.key, e.target.value)} spellCheck={false} autoComplete="off" />;
+    return (
+      <label key={x.key} className="grid gap-1 content-start">
+        <span className="text-xs text-ink-3 flex items-center gap-2">{x.label} <span className="mono">{x.key}</span>{changed && <Chip tone="accent" dot={false}>changed</Chip>}</span>
+        {input}
+        <span className="text-xs text-ink-3">{x.help}</span>
+      </label>
+    );
+  };
+  const unitRow = (label: string, unit: string, u: ExitUnit | null, why: string) => (
+    <div className="flex flex-wrap items-center gap-2 text-sm mt-1">
+      <span className="text-ink-2">{label}</span>
+      {u ? <><StatusChip value={u.active} /><span className="text-xs text-ink-3">{u.enabled === 'enabled' ? 'starts at boot' : `${u.enabled} at boot`}</span></> : <Chip tone="neutral">not installed</Chip>}
+      {canEdit && u && <span className="flex gap-2 ml-auto">
+        {u.active === 'active'
+          ? <button className="btn sm" disabled={busy} onClick={() => onService(unit, 'stop')}>Stop</button>
+          : <button className="btn sm primary" disabled={busy} onClick={() => onService(unit, 'start')}>Start</button>}
+        {u.enabled === 'enabled'
+          ? <button className="btn sm ghost" disabled={busy} onClick={() => onService(unit, 'disable')}>Do not start at boot</button>
+          : <button className="btn sm ghost" disabled={busy} onClick={() => onService(unit, 'enable')}>Start at boot</button>}
+      </span>}
+      <span className="text-xs text-ink-3 w-full">{why}</span>
+    </div>
+  );
+  return (
+    <Card title="Settings" hint={cfg.path} actions={canEdit && <div className="flex gap-2">
+      {dirty.length > 0 && <button className="btn sm ghost" disabled={saving} onClick={() => { setDraft({}); setResult(null); }}><RotateCcw size={14} /> Discard</button>}
+      <button className="btn sm primary" disabled={saving || !dirty.length} onClick={() => (restarts.length ? setConfirm(true) : void save())}>{saving ? 'Saving…' : 'Save'}</button>
+    </div>}>
+      {cfg.error && <ErrorNote>{cfg.path} could not be read: {cfg.error}</ErrorNote>}
+      <ResultNote r={result} />
+      {result?.restored && <p className="text-xs text-ink-3 mt-1">The previous settings are back in place{result.down?.length ? <>, but <b>{result.down.join(' and ')}</b> did not come back up with them either: see its journal (Logs)</> : ' and running'}.</p>}
+      <div className="grid gap-6 mt-1">
+        {SECTIONS.map((sec) => {
+          const items = specs.filter((x) => x.section === sec.id);
+          const folded = sec.id === 'paid' && !paid && !items.some((x) => value(x.key));
+          return (
+            <section key={sec.id} className="grid gap-3">
+              <div><h3 className="text-sm font-medium">{sec.title}</h3>{sec.hint && <p className="text-xs text-ink-3">{sec.hint}</p>}</div>
+              {folded ? <p className="text-xs text-ink-3">Set <span className="mono">ACCESS</span> to paid above to sell packages for Cashu tokens, Lightning or bitcoin. Read fips-exit's <a className="underline" href="https://github.com/fr34aky/fips-exit/blob/main/docs/selling-access.md" target="_blank" rel="noreferrer">Selling access</a> first: the wallet holds real money, and its seed is in <code>/var/lib/fips-exit-payd/seed</code>.</p>
+                : <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{items.map(field)}</div>}
+              {sec.id === 'paid' && !folded && unitRow('Payment service', 'fips-exit-payd', state.payd, 'fips-exit-payd sells the packages over the mesh; it runs only when ACCESS is paid.')}
+              {sec.id === 'advert' && unitRow('Advert', 'fips-exit-advert', state.advert, 'The timer publishes the advert to the relays two minutes after it starts, then every hour.')}
+            </section>
+          );
+        })}
+      </div>
+      {cfg.other.length > 0 && <p className="text-xs text-ink-3 mt-4">Also in the file, kept as they are: <span className="mono">{cfg.other.join(', ')}</span>. Edit those from a shell.</p>}
+      {canEdit && <p className="text-xs text-ink-3 mt-2">Saving writes only the changed lines; comments and other lines stay. The units that read a changed key are restarted if they run. If one does not come back up, the previous file is put back.</p>}
+      <ConfirmDialog open={confirm} onClose={() => setConfirm(false)} busy={saving} title="Save and restart?" confirmLabel="Save"
+        body={<p>{restarts.join(' and ')} read{restarts.length === 1 ? 's' : ''} {dirty.length === 1 ? 'this setting' : 'these settings'} when {restarts.length === 1 ? 'it starts' : 'they start'} and will be restarted.{restarts.includes('fips-exit') ? ' Clients lose their connections for a moment.' : ''}</p>}
+        onConfirm={save} />
+    </Card>
   );
 }

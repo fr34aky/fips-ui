@@ -12,7 +12,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { isMeshPrefix } from './net6.ts';
 import { readJsonBody, BodyError, sendJson } from './http.ts';
-import { fipsAddress, EXIT_NAME_RE } from './exit.ts';
+import { fipsAddress, EXIT_NAME_RE, checkSetting, parseConfig, readConfig, readersOf, renderConfig } from './exit.ts';
 import { unitStates } from './system.ts';
 import type { RawScan } from './security.ts';
 
@@ -27,6 +27,8 @@ export const PUBDOM_HELPER_VERSION = 11;
 export const SECURITY_HELPER_VERSION = 13;
 /** Helper version with the exit-node verbs (exit-add, exit-remove) and the fips-exit unit. */
 export const EXIT_HELPER_VERSION = 14;
+/** Helper version that installs and updates fips-exit, writes its settings, and drives its other two units. */
+export const EXIT_MANAGE_HELPER_VERSION = 15;
 // Above the helper's own worst case: four dnf steps of 5 minutes, the restart checks (4 minutes) and the rest.
 const SECURITY_SCAN_TIMEOUT = 30 * 60_000;
 // Worst case for config-apply: stop timeout (90 s) + health window (45 s), twice when it rolls back, plus margin.
@@ -278,6 +280,13 @@ export function createAdminHandler(opts: AdminOptions) {
     if ((h.version ?? 0) < need) throw new Error(`${what} needs helper v${need} (installed: v${h.version}); run sudo ./deploy/setup-local.sh`);
   }
 
+  /** A 409 the Exit node page shows as it is, with the command that installs a newer helper. */
+  async function requireExitHelper(what: string): Promise<void> {
+    const h = await helperInfo();
+    if (!h.managementCapable) throw new Conflict(h.error ?? 'the privileged helper is not available');
+    if ((h.version ?? 0) < EXIT_MANAGE_HELPER_VERSION) throw new Conflict(`${what} needs helper v${EXIT_MANAGE_HELPER_VERSION} (installed: ${h.version ? `v${h.version}` : 'none'}); run sudo ./deploy/setup-local.sh`);
+  }
+
   async function helperJson<T>(args: string[], input?: string, timeoutMs?: number): Promise<T> {
     await requireHelper();
     const r = await runHelper(helperPath, args, input, timeoutMs);
@@ -458,10 +467,53 @@ export function createAdminHandler(opts: AdminOptions) {
         if (sub === '/exit/client/remove') { sendJson(res, 200, await helperJson<Record<string, unknown>>(['exit-remove', address])); return true; }
         sendJson(res, 200, await helperJson<Record<string, unknown>>(['exit-add', address, ...(name ? [name as string] : [])])); return true;
       }
+      // Install or update fips-exit from its GitHub release (the helper fetches and checks it): minutes, never
+      // during an upgrade.
+      if (sub === '/exit/install' || sub === '/exit/update') {
+        const { tag } = body as { tag?: unknown };
+        if (tag !== undefined && (typeof tag !== 'string' || !/^v\d+\.\d+\.\d+$/.test(tag))) throw new BodyError(400, 'tag must be vX.Y.Z');
+        const busy = opts.busy();
+        if (busy) throw new Conflict(busy);
+        await requireExitHelper(sub === '/exit/install' ? 'installing fips-exit' : 'updating fips-exit');
+        const result = await helperJson<Record<string, unknown>>([sub === '/exit/install' ? 'exit-install' : 'exit-update', ...(tag ? [tag] : [])], undefined, 10 * 60_000);
+        sendJson(res, result.ok ? 200 : 422, result); return true;
+      }
+      // fips-exit's settings: {set: {KEY: value, '' to remove}, base}. The file is rewritten here, every other line
+      // kept; the helper checks it again, writes it, and restarts the units that read a changed key.
+      if (sub === '/exit/config') {
+        const { set, base } = body as { set?: unknown; base?: unknown };
+        if (typeof base !== 'string' || !/^([0-9a-f]{64}|none)$/.test(base)) throw new BodyError(400, 'base (sha256 or none) required');
+        if (!set || typeof set !== 'object' || Array.isArray(set)) throw new BodyError(400, 'set must be an object of KEY: value');
+        const changes: Record<string, string> = {};
+        for (const [key, value] of Object.entries(set as Record<string, unknown>)) {
+          if (typeof value !== 'string') throw new BodyError(400, `${key}: the value must be a string`);
+          const v = value.trim(), why = checkSetting(key, v);
+          if (why) throw new BodyError(400, why);
+          changes[key] = v;
+        }
+        await requireExitHelper('changing the exit node\'s settings');
+        // A restart of fips-exit (which requires fips) in the middle of a fips upgrade would fail and roll back.
+        const busy = opts.busy();
+        if (busy) throw new Conflict(busy);
+        const cur = await readConfig();
+        if (cur.error) throw new Conflict(`${cur.path} cannot be read: ${cur.error}`);
+        if (cur.base !== base) throw new Conflict(`${cur.path} changed since it was read; reload and make the change again`);
+        // A file left without a line still gets one: the helper takes no empty input.
+        const header = '# fips-exit settings: https://github.com/fr34aky/fips-exit/blob/main/docs/running-an-exit.md\n';
+        const next = renderConfig(cur.text || header, changes) || header;
+        const before = parseConfig(cur.text), after = parseConfig(next);
+        const changed = Object.keys(changes).filter((k) => (before[k] ?? '') !== (after[k] ?? ''));
+        if (!changed.length && cur.base !== 'none') { sendJson(res, 200, { ok: true, changed: false, restarted: [] }); return true; }
+        const restart = readersOf(changed);
+        // Up to two restarts of each unit (the change, and the rollback), each up to systemd's stop timeout.
+        const result = await helperJson<Record<string, unknown>>(['exit-config-apply', '--base', base, ...(restart.length ? ['--restart', restart.join(',')] : [])], next, 10 * 60_000);
+        sendJson(res, result.ok ? 200 : 422, { ...result, keys: changed }); return true;
+      }
       if (sub === '/service') {
         const { unit, action } = body as { unit?: unknown; action?: unknown };
-        if (typeof unit !== 'string' || !/^(fips|fips-firewall|fips-dns|fips-gateway|fips-pubdom|fips-pubdom-server|fips-exit)(\.service)?$/.test(unit)) throw new BodyError(400, 'unit must be fips, fips-firewall, fips-dns, fips-gateway, fips-pubdom, fips-pubdom-server or fips-exit');
+        if (typeof unit !== 'string' || !/^(fips|fips-firewall|fips-dns|fips-gateway|fips-pubdom|fips-pubdom-server|fips-exit|fips-exit-payd|fips-exit-advert)(\.service)?$/.test(unit)) throw new BodyError(400, 'unit must be fips, fips-firewall, fips-dns, fips-gateway, fips-pubdom, fips-pubdom-server, fips-exit, fips-exit-payd or fips-exit-advert');
         if (typeof action !== 'string' || !['start', 'stop', 'restart', 'reload', 'enable', 'disable'].includes(action)) throw new BodyError(400, 'invalid action');
+        if (/^fips-exit-(payd|advert)/.test(unit)) await requireExitHelper(`controlling ${unit.replace(/\.service$/, '')}`);
         sendJson(res, 200, await serviceAction(unit, action)); return true;
       }
         sendJson(res, 404, { error: 'not found' }); return true;
