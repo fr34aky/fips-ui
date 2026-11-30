@@ -54,6 +54,8 @@ start when Python 3, iproute2 (`ip`) or nftables (`nft`) is missing, or fips is 
 **Update** replaces the same files and restarts whichever of `fips-exit` and `fips-exit-payd` was running.
 Clients lose their connections for a moment. The client list and the settings are not touched.
 
+The newest release is asked of GitHub at most every six hours; **Check now**, next to it, asks at once.
+
 A daemon built from a checkout before fips-exit had releases does not say its version. The page shows it
 as *built from source* and offers the newest release in its place.
 
@@ -81,14 +83,19 @@ those are edited from a shell, and `TUN`, which fips-exitd does not follow (its 
 
 The units that read a changed key when they start are restarted, if they run: `fips-exit` for the network
 and access keys and `PAY_PORT`, `fips-exit-payd` for the selling keys, the advert's name and country, and
-`ACCESS`. The relays are read at each advert. If a restarted unit does not come back up (fips-exit-payd
+`ACCESS`. The relays are read at each advert, by the `fips-exit` script. `ADVERT_RELAYS` takes `default`,
+the list fips-exit carries itself from 0.3.0 on (the relays fips2go and `fips-exit-pay find` look in, a relay
+on the mesh first), alone or together with relays of your own; an empty field means no advert. Saving asks the
+installed script what `default` stands for and how many relays it publishes to (its `DEFAULT_RELAYS` and
+`MAX_RELAYS`), and counts as it does: `default` expanded, each relay once. An older script has no list, so
+`default` is refused there rather than published nowhere. If a restarted unit does not come back up (fips-exit-payd
 refuses a price or a package it cannot take, say), the previous file is put back and the units are
 restarted with it; the page shows the unit's last journal lines, and says so if a unit did not come back
 up with the previous file either. The payment service exiting cleanly because `ACCESS` is no longer `paid`
 is not a failure. A save waits while a fips upgrade runs.
 
 The values are checked twice. The web backend checks them against what each key takes (an interface name,
-networks, a port, `wss://` relays, two capital letters for the country). The helper then checks every new
+networks, a port, relays as fips-exit reads them or `default`, two capital letters for the country). The helper then checks every new
 or changed line: it must be `KEY=value` for one of the keys above, with a plain value or one in double
 quotes holding no `"`, `\`, `$` or backtick. That keeps the file one that fips-exit's script, its payment
 service and systemd's `EnvironmentFile=` all read the same way. Since systemd hands the file to fips-exitd

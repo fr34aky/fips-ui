@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
-import { ipv6Bytes, fipsAddress, innerIpv4, parseClients, EXIT_NAME_RE, EXIT_SETTINGS, checkSetting, parseConfig, quoteValue, readConfig, readersOf, renderConfig } from '../server/exit.ts';
+import { ipv6Bytes, fipsAddress, innerIpv4, parseClients, EXIT_NAME_RE, EXIT_SETTINGS, checkForInstalled, checkSetting, scriptRelays, parseConfig, quoteValue, readConfig, readersOf, renderConfig } from '../server/exit.ts';
 
 const inner = (a: string) => innerIpv4(ipv6Bytes(a)!);
 
@@ -94,6 +94,53 @@ test('values are checked before the helper sees them', () => {
     ['ACCESS', 'open'], ['CLIENT_COUNTS', 'yes'], ['WAN', 'eth 0'], ['WAN', 'a-very-long-interface'], ['BLOCK_CIDRS', '10.0.0.0/33'], ['BLOCK_CIDRS', 'lan'], ['DNS_UPSTREAMS', 'dns.example'],
     ['PRICE_MSAT_PER_GB', '0'], ['PAY_PORT', '80'], ['PACKAGES', '1gb'], ['MINTS', 'ftp://m.example'], ['MINTS', 'https://a https://b https://c https://d https://e'], ['COUNTRY', 'ch'],
     ['ADVERT_RELAYS', 'https://relay.example'], ['ADVERT_NAME', 'x'.repeat(41)], ['SWEEP_TO', 'two words']]) assert.notEqual(checkSetting(k, v), null, `${k}=${v}`);
+});
+
+const MESH_RELAY = 'ws://npub1lx2m36mtzpvae7caw6tphqzhuyufg82y63p8lvd8n6nvkdkw0thq08hdpz.fips';
+// The lines of fips-exit 0.3.0's script that say what ADVERT_RELAYS takes, and of 0.2.0's (no list of its own).
+const SCRIPT_030 = `MAX_PACKAGES = 8
+MAX_RELAYS = 12
+# Where an advert goes when ADVERT_RELAYS says \`default\`, and what
+DEFAULT_RELAYS = [
+    "${MESH_RELAY}",
+    "wss://nos.lol",
+    "wss://offchain.pub",
+    "wss://relay.snort.social",
+    "wss://relay.nostr.net",
+    "wss://nostr.bitcoiner.social",
+    "wss://relay.primal.net",
+]
+MAX_LIFETIME = 31 * 86400
+`;
+const SCRIPT_020 = 'MAX_PACKAGES = 8\nMAX_RELAYS = 8\nMAX_LIFETIME = 31 * 86400\n';
+const own = (n: number) => Array.from({ length: n }, (_, i) => `wss://r${i}.example`);
+
+test('the advert\'s relays are checked as fips-exit\'s parse_relay checks them', () => {
+  for (const v of ['default', `default ${MESH_RELAY}`, 'wss://relay.example, default', 'ws://relay.example:8080/nostr', own(12).join(' '),
+    // the same relay twice counts once, as fips-exit counts it
+    [...own(12), 'wss://R0.example:443/'].join(' ')]) assert.equal(checkSetting('ADVERT_RELAYS', v), null, v);
+  for (const v of ['Default', 'defaults', 'default:', own(13).join(' '), MESH_RELAY.replace('ws://', 'wss://'), 'ws://npub1short.fips',
+    'wss://bad_host.example', 'wss://a..example', 'wss://a.example:70000', 'WSS://relay.example', 'https://relay.example']) assert.notEqual(checkSetting('ADVERT_RELAYS', v), null, v);
+});
+
+test('the script installed says what default stands for and how many relays it takes', async () => {
+  assert.deepEqual(scriptRelays(SCRIPT_030), { max: 12, defaults: [MESH_RELAY, 'wss://nos.lol', 'wss://offchain.pub', 'wss://relay.snort.social', 'wss://relay.nostr.net', 'wss://nostr.bitcoiner.social', 'wss://relay.primal.net'] });
+  assert.deepEqual(scriptRelays(SCRIPT_020), { max: 8, defaults: null });
+  const check = (v: string, script: string | null) => checkForInstalled({ ADVERT_RELAYS: v }, () => Promise.resolve(script));
+  // 0.3.0: default is seven of the twelve; a relay of the list named again is the same relay.
+  for (const v of ['default', `default ${own(5).join(' ')}`, `default ${own(5).join(' ')} wss://nos.lol ${MESH_RELAY}`, own(12).join(' ')]) assert.equal(await check(v, SCRIPT_030), null, v);
+  assert.match((await check(`default ${own(6).join(' ')}`, SCRIPT_030))!, /at most 12 relays, and this is 13 \(default is 7 of them\)/);
+  // 0.2.0: no default, and eight relays.
+  assert.match((await check('default', SCRIPT_020))!, /default needs fips-exit 0\.3\.0 or newer/);
+  assert.equal(await check(own(8).join(' '), SCRIPT_020), null);
+  assert.match((await check(own(9).join(' '), SCRIPT_020))!, /at most 8 relays, and this is 9$/);
+  // A script that cannot be read: default is not taken on trust; named relays have had their own check.
+  assert.match((await check('default', null))!, /cannot be read/);
+  assert.equal(await check(own(3).join(' '), null), null);
+  // Nothing else, and no relay list at all, reads the script.
+  let reads = 0;
+  for (const set of [{ ADVERT_RELAYS: '' }, { ADVERT_NAME: 'default' }, { WAN: 'eth0' }]) assert.equal(await checkForInstalled(set, () => { reads++; return Promise.resolve(SCRIPT_020); }), null);
+  assert.equal(reads, 0);
 });
 
 test('a changed key restarts the units that read it', () => {

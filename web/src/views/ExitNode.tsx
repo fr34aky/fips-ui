@@ -4,6 +4,7 @@ import { Card, Chip, ConfirmDialog, Empty, ErrorNote, KV, Skeleton, StatusChip, 
 import { adminApi, withResult, EXIT_HELPER_VERSION, EXIT_MANAGE_HELPER_VERSION, helperInstallCommand, type ExitConfigResult, type ExitInstallResult, type ExitResult, type ExitSetting, type ExitState, type ExitUnit } from '../lib/admin';
 import type { PubdomReleases as Releases } from '../lib/types';
 import { api, usePoll } from '../lib/api';
+import { fmtAgo } from '../lib/format';
 
 /**
  * The exit node (fips-exit): which mesh clients may send their internet traffic out through this node, its
@@ -25,6 +26,17 @@ export function ExitNode({ readOnly, nodeManagement }: { readOnly: boolean; node
   const [confirm, setConfirm] = useState<null | { address: string; name: string }>(null);
   const [lastError, setLastError] = useState<string | null>(null);
   const refreshAll = () => { st.refresh(); releases.refresh(); };
+  // The backend keeps the newest release for six hours; Check now asks GitHub at once, and its answer is shown until
+  // the poll brings a newer one.
+  const [checking, setChecking] = useState(false);
+  const [checked, setChecked] = useState<Releases | null>(null);
+  const checkReleases = async () => {
+    setChecking(true);
+    try { setChecked(await api.get<Releases>('/api/exit/releases?refresh=1')); }
+    catch (e) { toast('err', (e as Error).message); }
+    finally { setChecking(false); }
+  };
+  const newest = checked && (!releases.data || checked.checkedAt >= releases.data.checkedAt) ? checked : releases.data;
 
   const run = async (fn: () => Promise<ExitResult | unknown>, okMsg: string) => {
     setBusy(true); setLastError(null);
@@ -51,7 +63,7 @@ export function ExitNode({ readOnly, nodeManagement }: { readOnly: boolean; node
     return (
       <div className="grid gap-4 fade-in">
         {canInstall && helperNote('Installing fips-exit from here')}
-        {canInstall && manageOk ? <InstallCard releases={releases.data} onDone={refreshAll} /> : (
+        {canInstall && manageOk ? <InstallCard releases={newest} onDone={refreshAll} /> : (
           <Card title="Exit node">
             <Empty>
               <div className="max-w-md">
@@ -94,7 +106,7 @@ export function ExitNode({ readOnly, nodeManagement }: { readOnly: boolean; node
             </div>
           )}
           {!active && <p className="text-xs text-ink-3 mt-3">While the service is stopped no client is served. The list is kept and applied when it starts.</p>}
-          <Release version={s.version} releases={releases.data} admin={admin} canUpdate={admin && manageOk} onDone={refreshAll} />
+          <Release version={s.version} releases={newest} admin={admin} canUpdate={admin && manageOk} onDone={refreshAll} checking={checking} onCheck={checkReleases} />
         </Card>
 
         <Card title={`Clients (${s.clients.length})`} pad={false}>
@@ -141,7 +153,7 @@ function ResultNote({ r }: { r: { ok: boolean; error?: string; detail?: string }
 }
 
 /** The version installed, the newest release, and the update to it. */
-function Release({ version, releases, admin, canUpdate, onDone }: { version: string | null; releases: Releases | null; admin: boolean; canUpdate: boolean; onDone: () => void }) {
+function Release({ version, releases, admin, canUpdate, onDone, checking, onCheck }: { version: string | null; releases: Releases | null; admin: boolean; canUpdate: boolean; onDone: () => void; checking: boolean; onCheck: () => void }) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -166,7 +178,11 @@ function Release({ version, releases, admin, canUpdate, onDone }: { version: str
         ['Newest release', latest ? <span className="flex items-center gap-2 flex-wrap"><a className="mono underline" href={latest.url} target="_blank" rel="noreferrer">{latest.version}</a>{newer ? <Chip tone="accent" dot={false}>{version ? 'newer' : 'release'}</Chip> : <span className="text-xs text-ink-3">up to date</span>}</span>
           : releases?.error ? <span className="text-xs text-warn">{releases.error}</span> : admin ? <Skeleton className="h-4 w-24" /> : <span className="text-ink-3">—</span>],
       ]} />
-      {newer && canUpdate && <button className="btn sm primary mt-3" disabled={busy} onClick={() => setConfirm(true)}>{busy ? 'Updating…' : `${version ? 'Update to' : 'Install release'} ${latest!.version}`}</button>}
+      {admin && <div className="flex flex-wrap items-center gap-2 mt-3">
+        {newer && canUpdate && <button className="btn sm primary" disabled={busy} onClick={() => setConfirm(true)}>{busy ? 'Updating…' : `${version ? 'Update to' : 'Install release'} ${latest!.version}`}</button>}
+        <button className="btn sm" disabled={checking || busy} onClick={onCheck}><RefreshCw size={13} />{checking ? 'Checking…' : 'Check now'}</button>
+        <span className="text-xs text-ink-3">{releases?.checkedAt ? `checked ${fmtAgo(releases.checkedAt)}` : 'not checked yet'}</span>
+      </div>}
       <ResultNote r={result} />
       <ConfirmDialog open={confirm} onClose={() => setConfirm(false)} busy={busy} title={`Update fips-exit to ${latest?.version}?`} confirmLabel="Update"
         body={<p>The release archive is downloaded from GitHub ({releases?.repo}) and verified against its SHA256SUMS. Then <code>fips-exitd</code>, <code>fips-exit-payd</code>, the script and the units are replaced, and the services that run are restarted: clients lose their connections for a moment. The client list and the settings are not touched.</p>}
