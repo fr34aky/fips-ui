@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.1] - 2026-11-30
+
 ### Fixed
 
 - Exit node settings: the advert's relays take `default`, the list fips-exit
@@ -776,7 +778,8 @@ Initial release, developed and verified against FIPS `0.6.0-dev`.
   verifies health. Optional bearer-token auth (`FIPS_UI_TOKEN`) and
   read-only mode (`FIPS_UI_READ_ONLY=1`).
 
-[Unreleased]: https://github.com/fr34aky/fips-ui/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/fr34aky/fips-ui/compare/v0.17.1...HEAD
+[0.17.1]: https://github.com/fr34aky/fips-ui/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/fr34aky/fips-ui/compare/v0.16.1...v0.17.0
 [0.16.1]: https://github.com/fr34aky/fips-ui/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/fr34aky/fips-ui/compare/v0.15.0...v0.16.0
