@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Exit node settings: **On the local network** (`ADVERT_MDNS`), fips-exit
+  0.7.0's advert on the node's own LAN by mDNS, through Avahi, where fips2go
+  0.16.0 and `fips-exit-pay find` find the exit with no relay and no internet.
+  The relays may then be left empty. Saving `on` asks the installed `fips-exit`
+  script whether it reads the key, and refuses where it does not (before 0.7.0
+  the key is ignored, and with no relays there would be no advert at all).
+  A change runs the advert at once while its timer runs, so the exit is
+  announced, or taken off the network, now rather than at the next hourly run.
+  With it on, the page shows whether `avahi-daemon` runs; fips-ui does not
+  install or start it. With it off, the page says so while an earlier
+  announcement is still there. Writing `on` or `off` needs helper v16: run
+  `sudo ./deploy/setup-local.sh` once. With an older helper only the default
+  can be chosen, which removes the line.
+- Exit node settings: a choice the file has in a form the page does not offer
+  (written from a shell) is shown as the file has it, not as the default.
+
 ## [0.17.1] - 2026-11-30
 
 ### Fixed

@@ -15,18 +15,20 @@ export interface PubdomResult { ok: boolean; changed?: boolean; restarted?: bool
 export const EXIT_HELPER_VERSION = 14;
 /** Helper version that installs and updates fips-exit, writes its settings and drives its other two units. */
 export const EXIT_MANAGE_HELPER_VERSION = 15;
+/** Helper version that writes ADVERT_MDNS (server/admin.ts). */
+export const EXIT_MDNS_HELPER_VERSION = 16;
 export interface ExitClient { address: string; inner: string; name: string; served: boolean }
 export interface ExitUnit { active: string; enabled: string }
 export interface ExitConfig { path: string; base: string; values: Record<string, string>; other: string[]; error?: string }
 export interface ExitState {
-  installed: boolean; unit: ExitUnit | null; payd: ExitUnit | null; advert: ExitUnit | null; version: string | null;
+  installed: boolean; unit: ExitUnit | null; payd: ExitUnit | null; advert: ExitUnit | null; avahi: ExitUnit | null; announced: boolean; version: string | null;
   clients: ExitClient[]; clientsFile: string; config: ExitConfig; canInstall: boolean; error?: string;
 }
 /** One key of /etc/fips-exit/config as the page edits it (server/exit.ts EXIT_SETTINGS). */
 export interface ExitSetting { key: string; section: 'network' | 'access' | 'paid' | 'advert'; label: string; help: string; placeholder?: string; choices?: string[]; readers: Array<'exit' | 'payd'> }
 export interface ExitResult { ok: boolean; detail?: string; error?: string }
 export interface ExitInstallResult { ok: boolean; version?: string; active?: boolean; restarted?: string[]; error?: string; detail?: string }
-export interface ExitConfigResult { ok: boolean; changed?: boolean; restarted?: string[]; restored?: boolean; /** units that did not come back up after the rollback either */ down?: string[]; keys?: string[]; error?: string; detail?: string }
+export interface ExitConfigResult { ok: boolean; changed?: boolean; restarted?: string[]; /** the advert was started at once (helper v16) */ advert?: boolean; restored?: boolean; /** units that did not come back up after the rollback either */ down?: string[]; keys?: string[]; error?: string; detail?: string }
 export interface ConfigBackup { id: string; size: number; mtime: number }
 export interface ApplyResult { ok: boolean; changed?: boolean; restarted?: boolean; backup_id?: string; rolled_back?: boolean; restored_healthy?: boolean; error?: string; journal?: string }
 export type RuleSource = { kind: 'any' } | { kind: 'npub'; npub: string; label?: string; addr?: string } | { kind: 'prefix'; prefix: string; label?: string };

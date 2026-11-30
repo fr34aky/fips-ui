@@ -73,7 +73,7 @@
 #                                     does), and enable and start fips-exit. Linux with systemd only
 #   exit-update [vX.Y.Z]           -> (v15) the same release fetch over an installed exit; the units that were
 #                                     running (fips-exit, fips-exit-payd) are restarted
-#   exit-config-apply --base <sha256|none> [--restart <units>]
+#   exit-config-apply --base <sha256|none> [--restart <units>] [--advert]
 #                                  <- (v15) /etc/fips-exit/config on stdin. A line that is new or changed must be a
 #                                     comment or KEY="value" for a key fips-ui edits (a plain value, or one in
 #                                     double quotes without ", \, $ or `); lines kept from the current file pass
@@ -83,6 +83,11 @@
 #                                     back up the previous file is put back and they are restarted again
 #   service <action> fips-exit-payd|fips-exit-advert
 #                                  -> (v15) the payment service, and the advert's timer
+#                                  (v16) exit-config-apply also takes ADVERT_MDNS, the advert on the local network,
+#                                     and --advert: once the file is written, the advert runs at once if its timer
+#                                     runs (the timer's own unit, started without waiting), so a change to where it
+#                                     is announced applies now and not at the next hourly run; a stopped timer stays
+#                                     stopped. "advert": whether it was started
 #
 # Environment overrides (also honoured under sudo only if the sudoers rule
 # passes them; the defaults are chosen per OS):
@@ -94,7 +99,7 @@
 set -euo pipefail
 umask 022
 
-HELPER_VERSION=15
+HELPER_VERSION=16
 OS=$(uname -s)
 BINARIES=(fips fipsctl fipstop fips-gateway)
 
@@ -374,7 +379,7 @@ EXIT_UNIT_FILES=(fips-exit.service fips-exit-payd.service fips-exit-advert.servi
 # The keys of /etc/fips-exit/config a new or changed line may set: server/exit.ts's EXIT_SETTINGS (a test holds
 # the two lists equal). Not FIPS_FIREWALL or FIPS_KEY, which name files the script reads as root, nor TUN, which
 # fips-exitd does not follow (its device is fipsexit0).
-EXIT_KEYS='WAN MESH_IF BLOCK_CIDRS DNS_UPSTREAMS ACCESS CLIENT_COUNTS PRICE_MSAT_PER_GB PACKAGES MINTS PAY_PORT WALLET_CAP SWEEP_TO SWEEP_ABOVE CHANNEL_MINTS ADVERT_RELAYS ADVERT_NAME ADVERT_ABOUT COUNTRY'
+EXIT_KEYS='WAN MESH_IF BLOCK_CIDRS DNS_UPSTREAMS ACCESS CLIENT_COUNTS PRICE_MSAT_PER_GB PACKAGES MINTS PAY_PORT WALLET_CAP SWEEP_TO SWEEP_ABOVE CHANNEL_MINTS ADVERT_RELAYS ADVERT_MDNS ADVERT_NAME ADVERT_ABOUT COUNTRY'
 MAX_EXIT_CONFIG_BYTES=65536
 # Keys whose values never leave this script, matched case-insensitively against the whole key.
 SECRET_KEYS='nsec|control_auth|secret|secret_key|private_key|password|passphrase|token|api_key|auth_token|psk|preshared_key|mnemonic|seed'
@@ -1963,14 +1968,15 @@ case "$cmd" in
 
   exit-config-apply)
     take_lock
-    shift; base=""; units=()
+    shift; base=""; units=(); advert=0
     while [[ $# -gt 0 ]]; do
       case "$1" in
         --base) [[ "${2:-}" =~ ^([0-9a-f]{64}|none)$ ]] || die "--base needs a sha256 or none"; base=$2; shift ;;
         --restart)
           IFS=, read -r -a units <<<"${2:-}"; shift
           for u in "${units[@]}"; do [[ "$u" == fips-exit || "$u" == fips-exit-payd ]] || die "--restart takes fips-exit and fips-exit-payd"; done ;;
-        *) die "usage: exit-config-apply --base <sha256|none> [--restart fips-exit,fips-exit-payd]" ;;
+        --advert) advert=1 ;;
+        *) die "usage: exit-config-apply --base <sha256|none> [--restart fips-exit,fips-exit-payd] [--advert]" ;;
       esac
       shift
     done
@@ -2008,7 +2014,11 @@ case "$cmd" in
       printf '{"ok":false,"error":%s,"detail":%s,"restored":true,"down":[%s]}\n' "$(json_escape "$failed did not start with these settings; the previous ones are back")" "$(json_escape "$detail")" "$down"; exit 0
     fi
     list=""; for u in "${restarted[@]}"; do list+="${list:+,}$(json_escape "$u")"; done
-    printf '{"ok":true,"changed":true,"restarted":[%s]}\n' "$list"
+    ran=false
+    if [[ $advert == 1 && "$SM" == systemd ]] && svc_exists fips-exit-advert.timer && svc_active fips-exit-advert.timer; then
+      systemctl start --no-block fips-exit-advert.service && ran=true
+    fi
+    printf '{"ok":true,"changed":true,"restarted":[%s],"advert":%s}\n' "$list" "$ran"
     ;;
 
   pubdom-zone-apply)

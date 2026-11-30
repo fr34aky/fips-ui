@@ -54,6 +54,11 @@ export interface ExitState {
   /** The payment service and the advert's timer, when their units are installed. */
   payd: ExitUnit | null;
   advert: ExitUnit | null;
+  /** avahi-daemon, which announces the advert on the local network (ADVERT_MDNS=on): null when systemd knows no such
+   * unit, `unknown` when its state could not be read. */
+  avahi: ExitUnit | null;
+  /** Whether the advert's Avahi service file is there: it stays announced until the advert's next run takes it away. */
+  announced: boolean;
   /** `fips-exitd --version`; null for a daemon built before it had one (or none at all). */
   version: string | null;
   clients: ExitClient[];
@@ -90,6 +95,11 @@ const urls = (schemes: string[], max: number, what: string) => (v: string) => {
 const ADVERT_MAX_RELAYS = 12;
 /** The first fips-exit that reads `default` in ADVERT_RELAYS as the list it carries itself. */
 export const ADVERT_DEFAULT_SINCE = '0.3.0';
+/** The first fips-exit that announces its advert on the local network (ADVERT_MDNS=on). */
+export const ADVERT_MDNS_SINCE = '0.7.0';
+/** The unit that announces it there, and the service file of Avahi's that the script writes for it. */
+export const AVAHI_UNIT = 'avahi-daemon.service';
+export const AVAHI_FILE = process.env.FIPS_EXIT_AVAHI_FILE ?? '/etc/avahi/services/fips-exit.service';
 const RELAY_RE = /^(wss?):\/\/([A-Za-z0-9.-]{1,253})(?::(\d{1,5}))?(\/[!-~]*)?$/;
 const HOST_LABEL_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 const MESH_NPUB_RE = /^npub1[02-9ac-hj-np-z]{58}$/;
@@ -151,7 +161,9 @@ export const EXIT_SETTINGS: SettingSpec[] = [
     check: (v) => /\s/.test(v) || v.length > 2000 ? 'one address or offer, without spaces' : null },
   { key: 'SWEEP_ABOVE', section: 'paid', label: 'Pay out above (sat)', help: 'What the wallet keeps before it pays out.', readers: ['payd'], check: digitsIn(0, 1e14, 'satoshi') },
   { key: 'CHANNEL_MINTS', section: 'paid', label: 'Channel mints', help: 'Mints for payment channels; only a payment service built with channels takes them.', readers: ['payd'], check: urls(['https://', 'http://'], 4, 'mints') },
-  { key: 'ADVERT_RELAYS', section: 'advert', label: 'Relays', placeholder: 'none: no advert', help: `The Nostr relays the advert is published to, up to ${ADVERT_MAX_RELAYS} (8 before fips-exit ${ADVERT_DEFAULT_SINCE}). default stands for fips-exit's own list (from ${ADVERT_DEFAULT_SINCE} on): the relays fips2go and fips-exit-pay look in, a relay on the mesh first. Alone or together with relays of your own. Start the advert timer below.`, readers: [], check: relays },
+  { key: 'ADVERT_RELAYS', section: 'advert', label: 'Relays', placeholder: 'none: not on Nostr', help: `The Nostr relays the advert is published to, up to ${ADVERT_MAX_RELAYS} (8 before fips-exit ${ADVERT_DEFAULT_SINCE}). default stands for fips-exit's own list (from ${ADVERT_DEFAULT_SINCE} on): the relays fips2go and fips-exit-pay look in, a relay on the mesh first. Alone or together with relays of your own. Start the advert timer below.`, readers: [], check: relays },
+  { key: 'ADVERT_MDNS', section: 'advert', label: 'On the local network', choices: ['off', 'on'], help: `on: the advert is also announced on this machine's local network by mDNS, through Avahi (avahi-daemon must run), where fips2go (0.16.0 on) and fips-exit-pay find it with no relay and no internet. Relays may then be left empty. Needs fips-exit ${ADVERT_MDNS_SINCE} or newer. The advert announces it, and takes it away once this is off: saving runs the advert at once while its timer below runs, else at the timer's next start.`, readers: [],
+    check: (v) => ['on', 'off'].includes(v) ? null : 'on or off' },
   { key: 'ADVERT_NAME', section: 'advert', label: 'Name', help: 'Up to 40 characters.', readers: ['payd'], check: (v) => v.length > 40 ? 'at most 40 characters' : null },
   { key: 'ADVERT_ABOUT', section: 'advert', label: 'About', help: 'A line about the exit, up to 200 characters.', readers: ['payd'], check: (v) => v.length > 200 ? 'at most 200 characters' : null },
   { key: 'COUNTRY', section: 'advert', label: 'Country', placeholder: 'CH', help: 'Where the exit\'s traffic leaves: two capital letters (ISO 3166).', readers: ['payd'], check: (v) => /^[A-Z]{2}$/.test(v) ? null : 'two capital letters, such as CH' },
@@ -206,16 +218,24 @@ export function scriptRelays(script: string): { max: number | null; defaults: st
 /** The installed fips-exit script's text (world-readable), or null. */
 export const readExitScript = (): Promise<string | null> => fs.promises.readFile(EXIT_SCRIPT, 'utf8').catch(() => null);
 
+/** Whether the fips-exit script reads ADVERT_MDNS (0.7.0 on): no older one names it. */
+export const scriptTakesMdns = (script: string): boolean => /\bADVERT_MDNS\b/.test(script);
+
 /**
- * Why ADVERT_RELAYS in `set` is more than the fips-exit installed publishes to, or null. The script reads the key at
- * every advert, so the script is asked (`script`, called only when the key is set): whether it has a list for
- * `default` (0.3.0 on; an older one takes the word for a relay), and how many relays it takes, counted as it counts
- * them: `default` expanded, each relay once.
+ * Why ADVERT_RELAYS or ADVERT_MDNS in `set` is more than the fips-exit installed does, or null. The script reads the
+ * keys at every advert, so the script is asked (`script`, called only when ADVERT_RELAYS is set or ADVERT_MDNS is
+ * on): whether it reads ADVERT_MDNS at all (0.7.0 on; an older one ignores it, and with no relays has no advert),
+ * whether it has a list for `default` (0.3.0 on; an older one takes the word for a relay), and how many relays it
+ * takes, counted as it counts them: `default` expanded, each relay once.
  */
 export async function checkForInstalled(set: Record<string, string>, script: () => Promise<string | null>): Promise<string | null> {
   const list = words(set.ADVERT_RELAYS ?? '');
-  if (!list.length) return null;
+  const mdns = set.ADVERT_MDNS === 'on';
+  if (!list.length && !mdns) return null;
   const text = await script();
+  if (mdns && text === null) return `ADVERT_MDNS: ${EXIT_SCRIPT} cannot be read, so whether it announces on the local network is not known`;
+  if (mdns && !scriptTakesMdns(text!)) return `ADVERT_MDNS: needs fips-exit ${ADVERT_MDNS_SINCE} or newer, and the one installed does not read it: update fips-exit first`;
+  if (!list.length) return null;
   if (text === null) return list.includes('default') ? `ADVERT_RELAYS: ${EXIT_SCRIPT} cannot be read, so whether it takes default is not known` : null;
   const { max, defaults } = scriptRelays(text);
   if (list.includes('default') && !defaults) return `ADVERT_RELAYS: default needs fips-exit ${ADVERT_DEFAULT_SINCE} or newer, and the one installed has no list of its own: update fips-exit first, or name the relays`;
@@ -320,11 +340,13 @@ export function detect(): { installed: boolean; canInstall: boolean } {
   return { installed: PLATFORM.os === 'linux' && fs.existsSync(EXIT_SCRIPT) && fs.existsSync(EXIT_DAEMON), canInstall: canInstallHere() };
 }
 
-function unitState(unit: string = EXIT_UNITS.exit): Promise<ExitUnit | null> {
-  if (PLATFORM.serviceManager !== 'systemd') return Promise.resolve(null);
+/** A unit's state; null when it is not installed, or (unless `unknown` is asked for) when that cannot be read. */
+function unitState(unit: string = EXIT_UNITS.exit, unknown = false): Promise<ExitUnit | null> {
+  const unread = unknown ? { active: 'unknown', enabled: 'unknown' } : null;
+  if (PLATFORM.serviceManager !== 'systemd') return Promise.resolve(unread);
   return new Promise((resolve) => {
     execFile('systemctl', ['show', unit, '-p', 'ActiveState', '-p', 'UnitFileState', '-p', 'LoadState'], { timeout: 5000 }, (err, out) => {
-      if (err) return resolve(null);
+      if (err) return resolve(unread);
       const kv = Object.fromEntries(out.split('\n').filter((l) => l.includes('=')).map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
       resolve(kv.LoadState === 'not-found' ? null : { active: kv.ActiveState || 'unknown', enabled: kv.UnitFileState || 'unknown' });
     });
@@ -337,10 +359,10 @@ export async function state(admin = false): Promise<ExitState> {
   const { text: _text, ...read } = await readConfig();
   const values = admin ? Object.fromEntries(Object.entries(read.values).filter(([k]) => SPEC.has(k))) : {};
   const config = { ...read, values };
-  const none = { installed, unit: null, payd: null, advert: null, version: null, clients: [], clientsFile: EXIT_CLIENTS, config, canInstall };
+  const none = { installed, unit: null, payd: null, advert: null, avahi: null, announced: false, version: null, clients: [], clientsFile: EXIT_CLIENTS, config, canInstall };
   if (!installed) return none;
-  const [unit, payd, advert, version] = await Promise.all([unitState(), unitState(EXIT_UNITS.payd), unitState(EXIT_UNITS.advert), binaryVersion(EXIT_DAEMON)]);
-  const base = { ...none, unit, payd, advert, version };
+  const [unit, payd, advert, avahi, version] = await Promise.all([unitState(), unitState(EXIT_UNITS.payd), unitState(EXIT_UNITS.advert), unitState(AVAHI_UNIT, true), binaryVersion(EXIT_DAEMON)]);
+  const base = { ...none, unit, payd, advert, avahi, announced: fs.existsSync(AVAHI_FILE), version };
   try {
     const text = await fs.promises.readFile(EXIT_CLIENTS, 'utf8').catch((e: NodeJS.ErrnoException) => { if (e.code === 'ENOENT') return ''; throw e; });
     return { ...base, clients: parseClients(text) };

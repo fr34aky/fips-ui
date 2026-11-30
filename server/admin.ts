@@ -29,6 +29,8 @@ export const SECURITY_HELPER_VERSION = 13;
 export const EXIT_HELPER_VERSION = 14;
 /** Helper version that installs and updates fips-exit, writes its settings, and drives its other two units. */
 export const EXIT_MANAGE_HELPER_VERSION = 15;
+/** Helper version that writes ADVERT_MDNS, the advert on the local network; an older one refuses the line. */
+export const EXIT_MDNS_HELPER_VERSION = 16;
 // Above the helper's own worst case: four dnf steps of 5 minutes, the restart checks (4 minutes) and the rest.
 const SECURITY_SCAN_TIMEOUT = 30 * 60_000;
 // Worst case for config-apply: stop timeout (90 s) + health window (45 s), twice when it rolls back, plus margin.
@@ -492,6 +494,10 @@ export function createAdminHandler(opts: AdminOptions) {
           changes[key] = v;
         }
         await requireExitHelper('changing the exit node\'s settings');
+        if (changes.ADVERT_MDNS) {
+          const h = await helperInfo();
+          if ((h.version ?? 0) < EXIT_MDNS_HELPER_VERSION) throw new Conflict(`ADVERT_MDNS needs helper v${EXIT_MDNS_HELPER_VERSION} (installed: ${h.version ? `v${h.version}` : 'none'}); run sudo ./deploy/setup-local.sh`);
+        }
         // A restart of fips-exit (which requires fips) in the middle of a fips upgrade would fail and roll back.
         const busy = opts.busy();
         if (busy) throw new Conflict(busy);
@@ -507,8 +513,11 @@ export function createAdminHandler(opts: AdminOptions) {
         const changed = Object.keys(changes).filter((k) => (before[k] ?? '') !== (after[k] ?? ''));
         if (!changed.length && cur.base !== 'none') { sendJson(res, 200, { ok: true, changed: false, restarted: [] }); return true; }
         const restart = readersOf(changed);
+        // Where the advert is announced changed: the advert runs at once if its timer runs (helper v16; with an
+        // older one ADVERT_MDNS can only be removed, and that waits for the next run).
+        const advert = changed.includes('ADVERT_MDNS') && ((await helperInfo()).version ?? 0) >= EXIT_MDNS_HELPER_VERSION;
         // Up to two restarts of each unit (the change, and the rollback), each up to systemd's stop timeout.
-        const result = await helperJson<Record<string, unknown>>(['exit-config-apply', '--base', base, ...(restart.length ? ['--restart', restart.join(',')] : [])], next, 10 * 60_000);
+        const result = await helperJson<Record<string, unknown>>(['exit-config-apply', '--base', base, ...(restart.length ? ['--restart', restart.join(',')] : []), ...(advert ? ['--advert'] : [])], next, 10 * 60_000);
         sendJson(res, result.ok ? 200 : 422, { ...result, keys: changed }); return true;
       }
       if (sub === '/service') {

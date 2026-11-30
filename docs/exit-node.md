@@ -19,7 +19,8 @@ could install it here (Linux with systemd, not NixOS). Viewers see:
   client marked **not served** has the same tunnel address as an earlier one on the list (the address
   is derived from 22 bits of the mesh address, so this is possible though rare); the exit serves the
   first and leaves the second out until one of them is removed;
-- whether the payment service and the advert run, and (admins) the settings in `/etc/fips-exit/config`.
+- whether the payment service and the advert run, whether Avahi runs where the advert is announced on the
+  local network, and (admins) the settings in `/etc/fips-exit/config`.
 
 Admins also get:
 
@@ -30,7 +31,7 @@ Admins also get:
 - **Remove** a client. It is cut off at once.
 - **Start**, **stop**, **restart** the service, and whether it starts at boot; the same for the payment
   service (`fips-exit-payd`) and the advert's timer (`fips-exit-advert.timer`, which publishes two minutes
-  after it starts and then hourly).
+  after it starts and then hourly, and announces the advert on the local network with `ADVERT_MDNS=on`).
 - **Settings**: the keys fips-exit's own docs describe, as a form (below).
 
 ![Settings, and an update on offer](screenshots/exit-node-settings.png)
@@ -74,7 +75,7 @@ fips-exit's [Running an exit](https://github.com/fr34aky/fips-exit/blob/main/doc
 | Network | `WAN`, `MESH_IF`, `BLOCK_CIDRS`, `DNS_UPSTREAMS` |
 | Access | `ACCESS` (`allow-list` or `paid`), `CLIENT_COUNTS` |
 | Selling access | `PRICE_MSAT_PER_GB`, `PACKAGES`, `MINTS`, `PAY_PORT`, `WALLET_CAP`, `SWEEP_TO`, `SWEEP_ABOVE`, `CHANNEL_MINTS` |
-| Being found | `ADVERT_RELAYS`, `ADVERT_NAME`, `ADVERT_ABOUT`, `COUNTRY` |
+| Being found | `ADVERT_RELAYS`, `ADVERT_MDNS` (`off` or `on`), `ADVERT_NAME`, `ADVERT_ABOUT`, `COUNTRY` |
 
 An empty field takes fips-exit's default and removes the key's line. Saving rewrites only the lines of the
 keys that changed. Comments, blank lines and keys the page does not edit stay as they are; the page lists
@@ -85,11 +86,28 @@ The units that read a changed key when they start are restarted, if they run: `f
 and access keys and `PAY_PORT`, `fips-exit-payd` for the selling keys, the advert's name and country, and
 `ACCESS`. The relays are read at each advert, by the `fips-exit` script. `ADVERT_RELAYS` takes `default`,
 the list fips-exit carries itself from 0.3.0 on (the relays fips2go and `fips-exit-pay find` look in, a relay
-on the mesh first), alone or together with relays of your own; an empty field means no advert. Saving asks the
-installed script what `default` stands for and how many relays it publishes to (its `DEFAULT_RELAYS` and
-`MAX_RELAYS`), and counts as it does: `default` expanded, each relay once. An older script has no list, so
-`default` is refused there rather than published nowhere. If a restarted unit does not come back up (fips-exit-payd
-refuses a price or a package it cannot take, say), the previous file is put back and the units are
+on the mesh first), alone or together with relays of your own; an empty field means no advert on Nostr.
+Saving asks the installed script what `default` stands for and how many relays it publishes to (its
+`DEFAULT_RELAYS` and `MAX_RELAYS`), and counts as it does: `default` expanded, each relay once. An older
+script has no list, so `default` is refused there rather than published nowhere.
+
+`ADVERT_MDNS=on` (fips-exit 0.7.0 on) also announces the advert on this machine's local network by mDNS,
+through Avahi, where fips2go (0.16.0 on) and `fips-exit-pay find` find it with no relay and no internet; the
+relays may then be left empty
+([On the local network](https://github.com/fr34aky/fips-exit/blob/main/docs/being-found.md#on-the-local-network)).
+It too is read at each advert, and a change to it is saved and then applied by running the advert at once,
+if its timer runs; a stopped timer stays stopped, and the change waits for its next start. Saving `on` asks the
+installed script whether it reads the key, and refuses where it does not: an older script ignores it, and
+with no relays would have no advert at all. With it on, the page shows whether `avahi-daemon` runs; without it
+the advert goes to the relays alone, or nowhere when none are set, and the advert's journal says why. fips-ui
+does not install or start Avahi. With it off, the page says so while the advert's file for Avahi
+(`/etc/avahi/services/fips-exit.service`) is still there: the exit stays announced until the advert's next
+run takes the file away.
+
+![Being found: the advert on Nostr and on the local network, with Avahi running](screenshots/exit-node-advert.png)
+
+If a restarted unit does not come back up (fips-exit-payd refuses a price or a package it cannot take, say),
+the previous file is put back and the units are
 restarted with it; the page shows the unit's last journal lines, and says so if a unit did not come back
 up with the previous file either. The payment service exiting cleanly because `ACCESS` is no longer `paid`
 is not a failure. A save waits while a fips upgrade runs.
@@ -135,6 +153,11 @@ fips-ui-helper exit-config-apply --base <sha256|none> [--restart fips-exit,fips-
 
 and `fips-exit-payd` and `fips-exit-advert` (its timer) as units for `service`.
 
+**Helper v16** adds `ADVERT_MDNS` to the keys `exit-config-apply` writes, and `--advert`, with which it
+starts the advert's unit once the file is written, if the advert's timer runs (without waiting for it, and
+without starting a stopped timer). With an older helper only the default can be chosen for `ADVERT_MDNS`,
+which removes its line, and the backend refuses `on` and `off`.
+
 After updating fips-ui, run `sudo ./deploy/setup-local.sh` once to install the helper. Until then the page
 shows the state and says what is missing.
 
@@ -152,7 +175,7 @@ fips2go share. It is for display; the exit derives its own.
 ## API
 
 ```text
-GET  /api/exit/state                  {installed, unit, payd, advert: {active, enabled} | null, version, clients: [{address, inner, name, served}], clientsFile, config: {path, base, values, other, error?}, canInstall, error?}
+GET  /api/exit/state                  {installed, unit, payd, advert, avahi: {active, enabled} | null, version, clients: [{address, inner, name, served}], clientsFile, config: {path, base, values, other, error?}, canInstall, error?}
 GET  /api/exit/settings               [{key, section, label, help, placeholder?, choices?, readers}]
 GET  /api/exit/releases               {repo, latest: {tag, version, url, publishedAt} | null, error?}   (admin; ?refresh=1)
 POST /api/admin/exit/client           {who, name?}   who: an npub or a fips address
@@ -166,5 +189,5 @@ POST /api/admin/service               {unit: "fips-exit" | "fips-exit-payd" | "f
 The reads are open to every role, except the releases, which are a request to GitHub, and the settings'
 values, which `/api/exit/state` gives admins only (the file names payout addresses and mints). The writes need the
 admin role, are refused on a read-only instance, and answer 409 while the installed helper is older than
-v14 (the clients and `fips-exit`) or v15 (the rest). A rejected setting answers 400 with the reason; a
+v14 (the clients and `fips-exit`), v15 (the rest) or, for `ADVERT_MDNS`, v16. A rejected setting answers 400 with the reason; a
 config, install or update the helper refused answers 422 with `error` and `detail` (the unit's journal).

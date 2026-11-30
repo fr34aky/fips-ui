@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
-import { ipv6Bytes, fipsAddress, innerIpv4, parseClients, EXIT_NAME_RE, EXIT_SETTINGS, checkForInstalled, checkSetting, scriptRelays, parseConfig, quoteValue, readConfig, readersOf, renderConfig } from '../server/exit.ts';
+import { ipv6Bytes, fipsAddress, innerIpv4, parseClients, EXIT_NAME_RE, EXIT_SETTINGS, checkForInstalled, checkSetting, scriptRelays, scriptTakesMdns, parseConfig, quoteValue, readConfig, readersOf, renderConfig } from '../server/exit.ts';
 
 const inner = (a: string) => innerIpv4(ipv6Bytes(a)!);
 
@@ -139,8 +139,32 @@ test('the script installed says what default stands for and how many relays it t
   assert.equal(await check(own(3).join(' '), null), null);
   // Nothing else, and no relay list at all, reads the script.
   let reads = 0;
-  for (const set of [{ ADVERT_RELAYS: '' }, { ADVERT_NAME: 'default' }, { WAN: 'eth0' }]) assert.equal(await checkForInstalled(set, () => { reads++; return Promise.resolve(SCRIPT_020); }), null);
+  for (const set of [{ ADVERT_RELAYS: '' }, { ADVERT_NAME: 'default' }, { WAN: 'eth0' }, { ADVERT_MDNS: 'off' }, { ADVERT_MDNS: '' }]) assert.equal(await checkForInstalled(set, () => { reads++; return Promise.resolve(SCRIPT_020); }), null);
   assert.equal(reads, 0);
+});
+
+// What fips-exit 0.7.0's script reads the key with; no script before it names ADVERT_MDNS.
+const SCRIPT_070 = `${SCRIPT_030}    lan = config.get("ADVERT_MDNS", "off").lower()\n`;
+
+test('the advert on the local network is on or off, and only a script that reads it is told so', async () => {
+  for (const v of ['on', 'off', '']) assert.equal(checkSetting('ADVERT_MDNS', v), null, v);
+  for (const v of ['On', 'yes', '1', 'true', 'on off']) assert.notEqual(checkSetting('ADVERT_MDNS', v), null, v);
+  assert.deepEqual(readersOf(['ADVERT_MDNS']), [], 'read at each advert, by the script: nothing to restart');
+  assert.equal(scriptTakesMdns(SCRIPT_070), true);
+  assert.equal(scriptTakesMdns(SCRIPT_030), false);
+  const check = (set: Record<string, string>, script: string | null) => checkForInstalled(set, () => Promise.resolve(script));
+  // 0.7.0: alone, with no relays, or beside default.
+  assert.equal(await check({ ADVERT_MDNS: 'on' }, SCRIPT_070), null);
+  assert.equal(await check({ ADVERT_MDNS: 'on', ADVERT_RELAYS: '' }, SCRIPT_070), null);
+  assert.equal(await check({ ADVERT_MDNS: 'on', ADVERT_RELAYS: 'default' }, SCRIPT_070), null);
+  // Before 0.7.0 the key is ignored, and with no relays there is no advert at all: refused, not saved to do nothing.
+  assert.match((await check({ ADVERT_MDNS: 'on' }, SCRIPT_030))!, /^ADVERT_MDNS: needs fips-exit 0\.7\.0 or newer/);
+  assert.match((await check({ ADVERT_MDNS: 'on', ADVERT_RELAYS: 'default' }, SCRIPT_030))!, /^ADVERT_MDNS: needs fips-exit 0\.7\.0/);
+  assert.match((await check({ ADVERT_MDNS: 'on' }, null))!, /^ADVERT_MDNS: .* cannot be read/);
+  // Turned off, it is taken back by any script that ever announced: nothing to ask.
+  assert.equal(await check({ ADVERT_MDNS: 'off' }, SCRIPT_020), null);
+  // The relays are still counted beside it.
+  assert.match((await check({ ADVERT_MDNS: 'on', ADVERT_RELAYS: `default ${own(6).join(' ')}` }, SCRIPT_070))!, /at most 12 relays, and this is 13/);
 });
 
 test('a changed key restarts the units that read it', () => {

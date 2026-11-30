@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Plus, RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
 import { Card, Chip, ConfirmDialog, Empty, ErrorNote, KV, Skeleton, StatusChip, useToast } from '../components/ui';
-import { adminApi, withResult, EXIT_HELPER_VERSION, EXIT_MANAGE_HELPER_VERSION, helperInstallCommand, type ExitConfigResult, type ExitInstallResult, type ExitResult, type ExitSetting, type ExitState, type ExitUnit } from '../lib/admin';
+import { adminApi, withResult, EXIT_HELPER_VERSION, EXIT_MANAGE_HELPER_VERSION, EXIT_MDNS_HELPER_VERSION, helperInstallCommand, type ExitConfigResult, type ExitInstallResult, type ExitResult, type ExitSetting, type ExitState, type ExitUnit } from '../lib/admin';
 import type { PubdomReleases as Releases } from '../lib/types';
 import { api, usePoll } from '../lib/api';
 import { fmtAgo } from '../lib/format';
@@ -136,7 +136,7 @@ export function ExitNode({ readOnly, nodeManagement }: { readOnly: boolean; node
       </div>
       <p className="text-xs text-ink-3 max-w-3xl">On a fips2go phone the npub to allow is shown under Overview → Internet route → This phone; the phone then adds this node's npub as its exit node. A change here applies at once, without restarting anything.</p>
 
-      {admin && <Settings state={s} canEdit={manageOk} busy={busy} onService={svc} onSaved={() => st.refresh()} />}
+      {admin && <Settings state={s} canEdit={manageOk} helperVersion={helper?.version ?? 0} installCommand={helperInstallCommand(helper?.serviceManager)} busy={busy} onService={svc} onSaved={() => st.refresh()} />}
 
       <ConfirmDialog open={!!confirm} onClose={() => setConfirm(null)} danger busy={busy} title="Remove this client?" confirmLabel="Remove"
         body={<p className="text-sm">{confirm?.name ? <><b>{confirm.name}</b> (<span className="mono text-xs">{confirm.address}</span>)</> : <span className="mono text-xs">{confirm?.address}</span>} is cut off at once: its open connections through this node stop.</p>}
@@ -227,11 +227,11 @@ const SECTIONS: { id: ExitSetting['section']; title: string; hint: string }[] = 
   { id: 'network', title: 'Network', hint: 'An empty field takes fips-exit\'s default, shown greyed.' },
   { id: 'access', title: 'Access', hint: '' },
   { id: 'paid', title: 'Selling access', hint: 'Read by the payment service, fips-exit-payd, when ACCESS is paid.' },
-  { id: 'advert', title: 'Being found', hint: 'The advert on Nostr that fips2go finds exits by.' },
+  { id: 'advert', title: 'Being found', hint: 'The advert that fips2go and fips-exit-pay find exits by: on Nostr, and on the local network.' },
 ];
 
 /** /etc/fips-exit/config as a form: every key the page knows, the units that read them, and save. */
-function Settings({ state, canEdit, busy, onService, onSaved }: { state: ExitState; canEdit: boolean; busy: boolean; onService: (unit: string, action: 'start' | 'stop' | 'restart' | 'enable' | 'disable') => void; onSaved: () => void }) {
+function Settings({ state, canEdit, helperVersion, installCommand, busy, onService, onSaved }: { state: ExitState; canEdit: boolean; helperVersion: number; installCommand: string; busy: boolean; onService: (unit: string, action: 'start' | 'stop' | 'restart' | 'enable' | 'disable') => void; onSaved: () => void }) {
   const toast = useToast();
   const schema = usePoll(() => api.get<ExitSetting[]>('/api/exit/settings'), [], 3600_000);
   const cfg = state.config;
@@ -257,7 +257,7 @@ function Settings({ state, canEdit, busy, onService, onSaved }: { state: ExitSta
     try {
       const r = await withResult(adminApi.exitConfig(Object.fromEntries(dirty.map((k) => [k, value(k)])), base));
       setResult(r);
-      if (r.ok) { toast('ok', r.changed === false ? 'Nothing changed' : `Settings saved${r.restarted?.length ? `, ${r.restarted.join(' and ')} restarted` : ''}`); setDraft({}); onSaved(); }
+      if (r.ok) { toast('ok', r.changed === false ? 'Nothing changed' : `Settings saved${r.restarted?.length ? `, ${r.restarted.join(' and ')} restarted` : ''}${r.advert ? ', the advert runs now' : ''}`); setDraft({}); onSaved(); }
       else toast('err', r.error ?? 'Not saved');
     } catch (e) { toast('err', (e as Error).message); setResult({ ok: false, error: (e as Error).message }); }
     finally { setSaving(false); setConfirm(false); }
@@ -265,12 +265,18 @@ function Settings({ state, canEdit, busy, onService, onSaved }: { state: ExitSta
 
   if (schema.error && !schema.data) return <ErrorNote>{schema.error}</ErrorNote>;
   if (!schema.data) return <Skeleton className="h-40 w-full" />;
+  // An older helper refuses a new line for ADVERT_MDNS: only the default (no line) can be chosen until it is updated.
+  const mdnsLocked = helperVersion < EXIT_MDNS_HELPER_VERSION;
+  // fips-exit reads ADVERT_MDNS in any case.
+  const mdnsOn = value('ADVERT_MDNS').toLowerCase() === 'on';
   const field = (x: ExitSetting) => {
     const v = value(x.key), changed = dirty.includes(x.key);
+    const locked = x.key === 'ADVERT_MDNS' && mdnsLocked;
     const input = x.choices
       ? <select className="input" value={v} disabled={!canEdit || saving} onChange={(e) => set(x.key, e.target.value)}>
           <option value="">{`default (${x.choices[0]})`}</option>
-          {x.choices.map((c) => <option key={c} value={c}>{c}</option>)}
+          {x.choices.map((c) => <option key={c} value={c} disabled={locked && c !== v}>{c}</option>)}
+          {v && !x.choices.includes(v) && <option value={v} disabled>{`${v} (as the file has it)`}</option>}
         </select>
       : <input className={`input ${/RELAYS|MINTS|CIDRS|UPSTREAMS|PACKAGES|SWEEP_TO|WAN|_IF/.test(x.key) ? 'mono text-xs' : ''}`} value={v} disabled={!canEdit || saving} placeholder={x.placeholder ?? ''} onChange={(e) => set(x.key, e.target.value)} spellCheck={false} autoComplete="off" />;
     return (
@@ -278,6 +284,7 @@ function Settings({ state, canEdit, busy, onService, onSaved }: { state: ExitSta
         <span className="text-xs text-ink-3 flex items-center gap-2">{x.label} <span className="mono">{x.key}</span>{changed && <Chip tone="accent" dot={false}>changed</Chip>}</span>
         {input}
         <span className="text-xs text-ink-3">{x.help}</span>
+        {locked && canEdit && <span className="text-xs text-ink-3">Choosing on or off needs helper v{EXIT_MDNS_HELPER_VERSION}: run <code>{installCommand}</code> on the node.</span>}
       </label>
     );
   };
@@ -314,7 +321,19 @@ function Settings({ state, canEdit, busy, onService, onSaved }: { state: ExitSta
               {folded ? <p className="text-xs text-ink-3">Set <span className="mono">ACCESS</span> to paid above to sell packages for Cashu tokens, Lightning or bitcoin. Read fips-exit's <a className="underline" href="https://github.com/fr34aky/fips-exit/blob/main/docs/selling-access.md" target="_blank" rel="noreferrer">Selling access</a> first: the wallet holds real money, and its seed is in <code>/var/lib/fips-exit-payd/seed</code>.</p>
                 : <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{items.map(field)}</div>}
               {sec.id === 'paid' && !folded && unitRow('Payment service', 'fips-exit-payd', state.payd, 'fips-exit-payd sells the packages over the mesh; it runs only when ACCESS is paid.')}
-              {sec.id === 'advert' && unitRow('Advert', 'fips-exit-advert', state.advert, 'The timer publishes the advert to the relays two minutes after it starts, then every hour.')}
+              {sec.id === 'advert' && unitRow('Advert', 'fips-exit-advert', state.advert, 'The timer publishes the advert to the relays, and announces it on the local network, two minutes after it starts, then every hour.')}
+              {sec.id === 'advert' && mdnsOn && <div className="flex flex-wrap items-center gap-2 text-sm mt-1">
+                <span className="text-ink-2">Avahi</span>
+                {state.avahi ? <StatusChip value={state.avahi.active} /> : <Chip tone="warn">not installed</Chip>}
+                <span className="text-xs text-ink-3 w-full">{state.avahi?.active === 'active'
+                  ? 'avahi-daemon answers for the announcement on the local network.'
+                  : state.avahi?.active === 'unknown'
+                    ? 'Whether avahi-daemon runs could not be read. The announcement on the local network needs it.'
+                    : <>The announcement on the local network needs Avahi{state.avahi ? '\'s daemon running' : ' installed and running (its daemon is avahi-daemon)'}. Until then {value('ADVERT_RELAYS') ? 'the advert goes to the relays alone' : 'there is no advert at all, since no relays are set'}; the advert's journal says why.</>}</span>
+              </div>}
+              {sec.id === 'advert' && !mdnsOn && state.announced && <p className="text-xs text-ink-3 mt-1">
+                An earlier advert is still announced on the local network (<code>/etc/avahi/services/fips-exit.service</code>): the advert's next run takes it away{state.advert?.active === 'active' ? '.' : <>. Its timer is stopped, so that run waits until it is started (a run also publishes to the relays set above).</>}
+              </p>}
             </section>
           );
         })}
