@@ -86,7 +86,7 @@ GET  /api/exit/state                  the exit node (fips-exit): installed, vers
 GET  /api/exit/settings               the settings the page edits: key, section, label, help, choices, which units read it
 GET  /api/exit/releases               newest fips-exit release (admin)
 POST /api/admin/exit/client           {who, name?}: allow a client, by npub or fips address (helper);  POST …/client/remove {who}
-POST /api/admin/exit/config           {set: {KEY: value, "" removes}, base}: /etc/fips-exit/config (helper v15)
+POST /api/admin/exit/config           {set: {KEY: value, "" removes}, base}: /etc/fips-exit/config (helper v15; ADVERT_MDNS v16)
 POST /api/admin/exit/install          {tag?};  POST /api/admin/exit/update {tag?}  (helper v15, Linux with systemd, not NixOS)
 ```
 
