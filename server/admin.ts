@@ -12,7 +12,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { isMeshPrefix } from './net6.ts';
 import { readJsonBody, BodyError, sendJson } from './http.ts';
-import { fipsAddress, EXIT_NAME_RE, checkSetting, parseConfig, readConfig, readersOf, renderConfig } from './exit.ts';
+import { fipsAddress, EXIT_NAME_RE, checkForInstalled, checkSetting, parseConfig, readConfig, readExitScript, readersOf, renderConfig } from './exit.ts';
 import { unitStates } from './system.ts';
 import type { RawScan } from './security.ts';
 
@@ -495,6 +495,8 @@ export function createAdminHandler(opts: AdminOptions) {
         // A restart of fips-exit (which requires fips) in the middle of a fips upgrade would fail and roll back.
         const busy = opts.busy();
         if (busy) throw new Conflict(busy);
+        const notTaken = await checkForInstalled(changes, readExitScript);
+        if (notTaken) throw new BodyError(400, notTaken);
         const cur = await readConfig();
         if (cur.error) throw new Conflict(`${cur.path} cannot be read: ${cur.error}`);
         if (cur.base !== base) throw new Conflict(`${cur.path} changed since it was read; reload and make the change again`);

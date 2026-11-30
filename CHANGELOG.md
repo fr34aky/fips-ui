@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Exit node settings: the advert's relays take `default`, the list fips-exit
+  0.3.0 carries itself (a relay on the mesh first, then public relays that
+  fips2go and `fips-exit-pay find` also look in), alone or together with
+  relays of your own. The page refused it as "not a relay address". Saving
+  asks the installed `fips-exit` script what `default` stands for and how many
+  relays it publishes to, and counts as it does (`default` expanded, each relay
+  once; 12 from 0.3.0, 8 before), so a list it would refuse at every advert is
+  refused here instead; an older script, without a list, refuses `default`.
+  The relays themselves are checked as fips-exit checks them (host, port, and
+  `ws://<npub>.fips` for a relay on the mesh). The empty field no longer shows
+  example relays: empty means no advert.
+- Exit node page: **Check now** next to the newest release asks GitHub at once.
+  A release published since the last check (up to six hours earlier) showed
+  only after that wait, or after a restart of fips-ui.
+
 ### Documentation
 
 - The repository is mirrored on Nostr (ngit), and `docs/nostr-mirror.md`

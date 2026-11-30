@@ -86,6 +86,34 @@ const urls = (schemes: string[], max: number, what: string) => (v: string) => {
   const bad = list.find((u) => !schemes.some((s) => u.startsWith(s) && u.length > s.length) || u.length > 256);
   return bad ? `${bad} is not a ${what.replace(/s$/, '')} address (${schemes.join(' or ')}…)` : null;
 };
+/** fips-exit's limit on the relays an advert goes to (MAX_RELAYS in its script; 8 before 0.3.0). */
+const ADVERT_MAX_RELAYS = 12;
+/** The first fips-exit that reads `default` in ADVERT_RELAYS as the list it carries itself. */
+export const ADVERT_DEFAULT_SINCE = '0.3.0';
+const RELAY_RE = /^(wss?):\/\/([A-Za-z0-9.-]{1,253})(?::(\d{1,5}))?(\/[!-~]*)?$/;
+const HOST_LABEL_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+const MESH_NPUB_RE = /^npub1[02-9ac-hj-np-z]{58}$/;
+/**
+ * A relay URL as fips-exit's parse_relay takes one: the relay it names however it is written (`wss|host|port|path`,
+ * what fips-exit counts each relay once by), or why it takes none. A relay on the mesh is ws://<npub>.fips.
+ */
+export function relayOf(url: string): { relay: string } | { why: string } {
+  const m = RELAY_RE.exec(url);
+  if (!m) return { why: `${url} is neither a relay address (wss://… or ws://…) nor default` };
+  const tls = m[1] === 'wss', host = m[2].toLowerCase(), port = m[3] ? +m[3] : tls ? 443 : 80;
+  if (!host.split('.').every((label) => HOST_LABEL_RE.test(label))) return { why: `${url}: not a host name` };
+  if (port < 1 || port > 65535) return { why: `${url}: the port is out of range` };
+  if (host.endsWith('.fips') && !MESH_NPUB_RE.test(host.slice(0, -'.fips'.length))) return { why: `${url}: a relay on the mesh is ws://<npub>.fips` };
+  if (host.endsWith('.fips') && tls) return { why: `${url}: a relay on the mesh is ws://, not wss:// (fips already encrypts)` };
+  return { relay: [m[1], host, port, m[4] ?? '/'].join('|') };
+}
+/** ADVERT_RELAYS on its own: relay URLs and `default`. What `default` stands for is the installed script's (checkForInstalled). */
+function relays(v: string): string | null {
+  const named = words(v).filter((w) => w !== 'default').map(relayOf);
+  const bad = named.find((r) => 'why' in r);
+  if (bad) return (bad as { why: string }).why;
+  return new Set(named.map((r) => (r as { relay: string }).relay)).size > ADVERT_MAX_RELAYS ? `at most ${ADVERT_MAX_RELAYS} relays` : null;
+}
 function cidrs(v: string): string | null {
   for (const w of words(v)) {
     const [addr, len, more] = w.split('/');
@@ -123,7 +151,7 @@ export const EXIT_SETTINGS: SettingSpec[] = [
     check: (v) => /\s/.test(v) || v.length > 2000 ? 'one address or offer, without spaces' : null },
   { key: 'SWEEP_ABOVE', section: 'paid', label: 'Pay out above (sat)', help: 'What the wallet keeps before it pays out.', readers: ['payd'], check: digitsIn(0, 1e14, 'satoshi') },
   { key: 'CHANNEL_MINTS', section: 'paid', label: 'Channel mints', help: 'Mints for payment channels; only a payment service built with channels takes them.', readers: ['payd'], check: urls(['https://', 'http://'], 4, 'mints') },
-  { key: 'ADVERT_RELAYS', section: 'advert', label: 'Relays', placeholder: 'wss://relay.damus.io wss://nos.lol', help: 'The Nostr relays the advert is published to. Start the advert timer below.', readers: [], check: urls(['wss://', 'ws://'], 16, 'relays') },
+  { key: 'ADVERT_RELAYS', section: 'advert', label: 'Relays', placeholder: 'none: no advert', help: `The Nostr relays the advert is published to, up to ${ADVERT_MAX_RELAYS} (8 before fips-exit ${ADVERT_DEFAULT_SINCE}). default stands for fips-exit's own list (from ${ADVERT_DEFAULT_SINCE} on): the relays fips2go and fips-exit-pay look in, a relay on the mesh first. Alone or together with relays of your own. Start the advert timer below.`, readers: [], check: relays },
   { key: 'ADVERT_NAME', section: 'advert', label: 'Name', help: 'Up to 40 characters.', readers: ['payd'], check: (v) => v.length > 40 ? 'at most 40 characters' : null },
   { key: 'ADVERT_ABOUT', section: 'advert', label: 'About', help: 'A line about the exit, up to 200 characters.', readers: ['payd'], check: (v) => v.length > 200 ? 'at most 200 characters' : null },
   { key: 'COUNTRY', section: 'advert', label: 'Country', placeholder: 'CH', help: 'Where the exit\'s traffic leaves: two capital letters (ISO 3166).', readers: ['payd'], check: (v) => /^[A-Z]{2}$/.test(v) ? null : 'two capital letters, such as CH' },
@@ -163,6 +191,37 @@ export function checkSetting(key: string, value: string): string | null {
   if (value.length > 4000) return `${key}: too long`;
   const why = spec.check?.(value) ?? null;
   return why && `${key}: ${why}`;
+}
+
+/** The fips-exit script's own MAX_RELAYS and DEFAULT_RELAYS (null before 0.3.0, which has no list), as written in it. */
+export function scriptRelays(script: string): { max: number | null; defaults: string[] | null } {
+  const max = /^MAX_RELAYS = (\d+)$/m.exec(script);
+  // The form fips-exit's own test reads the list in (payd/proto): one quoted URL per line, up to a line `]`.
+  const start = script.indexOf('\nDEFAULT_RELAYS = [');
+  const end = start < 0 ? -1 : script.indexOf('\n]', start);
+  const defaults = end < 0 ? null : script.slice(start, end).split('\n').flatMap((line) => /^\s*"([^"]+)"/.exec(line)?.[1] ?? []);
+  return { max: max ? +max[1] : null, defaults };
+}
+
+/** The installed fips-exit script's text (world-readable), or null. */
+export const readExitScript = (): Promise<string | null> => fs.promises.readFile(EXIT_SCRIPT, 'utf8').catch(() => null);
+
+/**
+ * Why ADVERT_RELAYS in `set` is more than the fips-exit installed publishes to, or null. The script reads the key at
+ * every advert, so the script is asked (`script`, called only when the key is set): whether it has a list for
+ * `default` (0.3.0 on; an older one takes the word for a relay), and how many relays it takes, counted as it counts
+ * them: `default` expanded, each relay once.
+ */
+export async function checkForInstalled(set: Record<string, string>, script: () => Promise<string | null>): Promise<string | null> {
+  const list = words(set.ADVERT_RELAYS ?? '');
+  if (!list.length) return null;
+  const text = await script();
+  if (text === null) return list.includes('default') ? `ADVERT_RELAYS: ${EXIT_SCRIPT} cannot be read, so whether it takes default is not known` : null;
+  const { max, defaults } = scriptRelays(text);
+  if (list.includes('default') && !defaults) return `ADVERT_RELAYS: default needs fips-exit ${ADVERT_DEFAULT_SINCE} or newer, and the one installed has no list of its own: update fips-exit first, or name the relays`;
+  const all = new Set(list.flatMap((w) => (w === 'default' ? defaults ?? [] : [w])).flatMap((url) => { const r = relayOf(url); return 'relay' in r ? [r.relay] : []; }));
+  if (max !== null && all.size > max) return `ADVERT_RELAYS: the fips-exit installed publishes to at most ${max} relays, and this is ${all.size}${list.includes('default') ? ` (default is ${defaults!.length} of them)` : ''}`;
+  return null;
 }
 
 /**
