@@ -14,7 +14,7 @@ import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { isAdmin, MAX_ACCESS_ENTRIES, type AccessEntry, type Role } from './access.ts';
-import { sendJson } from './http.ts';
+import { API_HEADERS, sendJson } from './http.ts';
 
 const DEFAULT_FILE = process.env.FIPS_UI_FLEET_FILE ?? join(process.env.XDG_CONFIG_HOME ?? join(homedir(), '.config'), 'fips-ui', 'fleet.json');
 export const NPUB_RE = /^npub1[02-9ac-hj-np-z]{58}$/;
@@ -535,14 +535,28 @@ export class Fleet {
 // /api/fleet/nodes/<npub>/api/... forwards one request to that node's own API, so the manager's frontend can show
 // any of its pages for a managed node. The browser cannot call the node itself: its writes are refused as
 // cross-origin there, and it does not carry this node's mesh identity. Only an allow-list of headers travels
-// upstream (never the manager's token or cookies), and the answer streams back as it arrives (SSE included).
+// upstream (never the manager's token or cookies), and the answer streams back as it arrives (SSE included). Only
+// JSON and event streams come back, with the headers of this node's own API answers (forwardedType, API_HEADERS).
 
 const PROXY_RE = /^\/api\/fleet\/nodes\/(npub1[02-9ac-hj-np-z]{58})(\/api(?:\/[A-Za-z0-9_.-]+)*\/?)$/;
 const MAX_PROXY_PATH = 512;
 /** Request headers that go upstream; everything else from the browser stays here. */
 const FORWARD_REQUEST = ['accept', 'last-event-id'];
-/** Response headers that come back; hop-by-hop ones and cookies do not. */
-const FORWARD_RESPONSE = ['content-type', 'cache-control', 'retry-after', 'content-length', 'x-accel-buffering'];
+/** Response headers that come back; hop-by-hop ones and cookies do not. Content-Type is set by forwardedType. */
+const FORWARD_RESPONSE = ['cache-control', 'retry-after', 'content-length', 'x-accel-buffering'];
+
+/**
+ * The content type a node's answer is passed back with, or null when it is not passed back. The proxy answers
+ * in this node's origin, so only what the frontend reads goes through: JSON and event streams. A page (HTML, SVG,
+ * anything a browser would render) from a node would run its script as this node's dashboard, with this node's
+ * rights over its own API, so it is refused, whatever the node is running.
+ */
+export function forwardedType(contentType: string | undefined): string | null {
+  const type = (contentType ?? '').split(';')[0].trim().toLowerCase();
+  if (type === 'application/json') return 'application/json; charset=utf-8';
+  if (type === 'text/event-stream') return 'text/event-stream';
+  return null;
+}
 /** Time for the node to answer a read with headers; after that a stream may stay open as long as it likes. */
 const HEADERS_TIMEOUT_MS = 10_000;
 /** A change may take long on the node (a service restart waits up to 150 s there): it is given that long. */
@@ -610,7 +624,12 @@ export function proxyRequest(req: IncomingMessage, res: ServerResponse, node: Fl
           upstream.resume();
           return fail(502, 'the node asked for a token: its main listener answered, so Web UI over the mesh is off there or its port differs', { upstream: 401, kind: 'unauthorised' });
         }
-        const out: Record<string, string> = { 'x-fips-ui-node': node.npub };
+        const type = forwardedType(upstream.headers['content-type']);
+        if (!type) {
+          upstream.resume();
+          return fail(502, `the node answered with content-type '${(upstream.headers['content-type'] ?? 'none').slice(0, 100)}', which is not passed through (only JSON and event streams are)`, { upstream: status, kind: 'other' });
+        }
+        const out: Record<string, string> = { ...API_HEADERS, 'content-type': type, 'x-fips-ui-node': node.npub };
         for (const h of FORWARD_RESPONSE) { const v = upstream.headers[h]; if (typeof v === 'string') out[h] = v; }
         res.writeHead(status, out);
         upstream.pipe(res);
