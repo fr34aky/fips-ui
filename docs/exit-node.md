@@ -158,6 +158,10 @@ starts the advert's unit once the file is written, if the advert's timer runs (w
 without starting a stopped timer). With an older helper only the default can be chosen for `ADVERT_MDNS`,
 which removes its line, and the backend refuses `on` and `off`.
 
+**Helper v18** has v16's verbs. v17 (fips-ui 0.19.0) also had `exit-operator-print` and
+`exit-operator-take`, for fips-exit 0.8.0's operator, which fips-exit 0.9.0 took out again; v18 is numbered
+past it so that a node with v17 is asked to run `sudo ./deploy/setup-local.sh`.
+
 After updating fips-ui, run `sudo ./deploy/setup-local.sh` once to install the helper. Until then the page
 shows the state and says what is missing.
 

@@ -106,6 +106,9 @@ export function ExitNode({ readOnly, nodeManagement }: { readOnly: boolean; node
             </div>
           )}
           {!active && <p className="text-xs text-ink-3 mt-3">While the service is stopped no client is served. The list is kept and applied when it starts.</p>}
+          {s.operatorLeft && <div className="mt-3"><ErrorNote>
+            <code>/etc/fips-exit/operator.json</code> is still on this node: fips-exit 0.8.0 names the operator it holds, their own Nostr key, in each advert. From 0.9.0 on fips-exit reads it no more. Update fips-exit, then delete the file (<code>sudo rm /etc/fips-exit/operator.json</code>); the last advert that names them runs out within three hours.
+          </ErrorNote></div>}
           <Release version={s.version} releases={newest} admin={admin} canUpdate={admin && manageOk} onDone={refreshAll} checking={checking} onCheck={checkReleases} />
         </Card>
 

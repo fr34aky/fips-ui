@@ -19,6 +19,8 @@ export const EXIT_SCRIPT = process.env.FIPS_EXIT_SCRIPT ?? '/usr/local/sbin/fips
 export const EXIT_DAEMON = process.env.FIPS_EXIT_DAEMON ?? '/usr/local/sbin/fips-exitd';
 export const EXIT_CLIENTS = process.env.FIPS_EXIT_CLIENTS ?? '/etc/fips-exit/clients';
 export const EXIT_CONFIG = process.env.FIPS_EXIT_CONFIG ?? '/etc/fips-exit/config';
+/** The operator's signed event, which fips-exit 0.8.0 kept and named in each advert; 0.9.0 reads it no more. */
+export const EXIT_OPERATOR = process.env.FIPS_EXIT_OPERATOR ?? '/etc/fips-exit/operator.json';
 export const EXIT_UNIT = 'fips-exit';
 /** The units fips-exit installs, as the helper's `service` verb names them, and their systemd unit files. */
 export const EXIT_UNITS = { exit: 'fips-exit.service', payd: 'fips-exit-payd.service', advert: 'fips-exit-advert.timer' } as const;
@@ -59,6 +61,9 @@ export interface ExitState {
   avahi: ExitUnit | null;
   /** Whether the advert's Avahi service file is there: it stays announced until the advert's next run takes it away. */
   announced: boolean;
+  /** Whether {@link EXIT_OPERATOR} is still there: a fips-exit 0.8.0 names that operator in each advert, and no
+   * later one reads it, so it is to be deleted. */
+  operatorLeft: boolean;
   /** `fips-exitd --version`; null for a daemon built before it had one (or none at all). */
   version: string | null;
   clients: ExitClient[];
@@ -359,10 +364,10 @@ export async function state(admin = false): Promise<ExitState> {
   const { text: _text, ...read } = await readConfig();
   const values = admin ? Object.fromEntries(Object.entries(read.values).filter(([k]) => SPEC.has(k))) : {};
   const config = { ...read, values };
-  const none = { installed, unit: null, payd: null, advert: null, avahi: null, announced: false, version: null, clients: [], clientsFile: EXIT_CLIENTS, config, canInstall };
+  const none = { installed, unit: null, payd: null, advert: null, avahi: null, announced: false, operatorLeft: false, version: null, clients: [], clientsFile: EXIT_CLIENTS, config, canInstall };
   if (!installed) return none;
   const [unit, payd, advert, avahi, version] = await Promise.all([unitState(), unitState(EXIT_UNITS.payd), unitState(EXIT_UNITS.advert), unitState(AVAHI_UNIT, true), binaryVersion(EXIT_DAEMON)]);
-  const base = { ...none, unit, payd, advert, avahi, announced: fs.existsSync(AVAHI_FILE), version };
+  const base = { ...none, unit, payd, advert, avahi, announced: fs.existsSync(AVAHI_FILE), operatorLeft: fs.existsSync(EXIT_OPERATOR), version };
   try {
     const text = await fs.promises.readFile(EXIT_CLIENTS, 'utf8').catch((e: NodeJS.ErrnoException) => { if (e.code === 'ENOENT') return ''; throw e; });
     return { ...base, clients: parseClients(text) };

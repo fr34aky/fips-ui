@@ -88,6 +88,8 @@
 #                                     runs (the timer's own unit, started without waiting), so a change to where it
 #                                     is announced applies now and not at the next hourly run; a stopped timer stays
 #                                     stopped. "advert": whether it was started
+#   (v17, fips-ui 0.19.0, also had exit-operator-print and exit-operator-take, for fips-exit 0.8.0's operator; v18
+#   is v16's verbs again, numbered past 17 so that an installed v17 counts as older and 17 keeps one meaning)
 #
 # Environment overrides (also honoured under sudo only if the sudoers rule
 # passes them; the defaults are chosen per OS):
@@ -99,7 +101,7 @@
 set -euo pipefail
 umask 022
 
-HELPER_VERSION=16
+HELPER_VERSION=18
 OS=$(uname -s)
 BINARIES=(fips fipsctl fipstop fips-gateway)
 

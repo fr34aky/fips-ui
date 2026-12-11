@@ -21,7 +21,7 @@ export interface ExitClient { address: string; inner: string; name: string; serv
 export interface ExitUnit { active: string; enabled: string }
 export interface ExitConfig { path: string; base: string; values: Record<string, string>; other: string[]; error?: string }
 export interface ExitState {
-  installed: boolean; unit: ExitUnit | null; payd: ExitUnit | null; advert: ExitUnit | null; avahi: ExitUnit | null; announced: boolean; version: string | null;
+  installed: boolean; unit: ExitUnit | null; payd: ExitUnit | null; advert: ExitUnit | null; avahi: ExitUnit | null; announced: boolean; operatorLeft: boolean; version: string | null;
   clients: ExitClient[]; clientsFile: string; config: ExitConfig; canInstall: boolean; error?: string;
 }
 /** One key of /etc/fips-exit/config as the page edits it (server/exit.ts EXIT_SETTINGS). */
