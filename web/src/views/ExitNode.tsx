@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Plus, RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
-import { Card, Chip, ConfirmDialog, Empty, ErrorNote, KV, Skeleton, StatusChip, copyText, useToast } from '../components/ui';
-import { adminApi, withResult, EXIT_HELPER_VERSION, EXIT_MANAGE_HELPER_VERSION, EXIT_MDNS_HELPER_VERSION, EXIT_OPERATOR_HELPER_VERSION, OPERATOR_SINCE, helperInstallCommand, type ExitConfigResult, type ExitInstallResult, type ExitResult, type ExitSetting, type ExitState, type ExitUnit } from '../lib/admin';
+import { Card, Chip, ConfirmDialog, Empty, ErrorNote, KV, Skeleton, StatusChip, useToast } from '../components/ui';
+import { adminApi, withResult, EXIT_HELPER_VERSION, EXIT_MANAGE_HELPER_VERSION, EXIT_MDNS_HELPER_VERSION, helperInstallCommand, type ExitConfigResult, type ExitInstallResult, type ExitResult, type ExitSetting, type ExitState, type ExitUnit } from '../lib/admin';
 import type { PubdomReleases as Releases } from '../lib/types';
 import { api, usePoll } from '../lib/api';
 import { fmtAgo } from '../lib/format';
@@ -138,88 +138,10 @@ export function ExitNode({ readOnly, nodeManagement }: { readOnly: boolean; node
 
       {admin && <Settings state={s} canEdit={manageOk} helperVersion={helper?.version ?? 0} installCommand={helperInstallCommand(helper?.serviceManager)} busy={busy} onService={svc} onSaved={() => st.refresh()} />}
 
-      <Operator state={s} canEdit={admin && manageOk} helperVersion={helper?.version ?? 0} installCommand={helperInstallCommand(helper?.serviceManager)} busy={busy} setBusy={setBusy} onTaken={() => st.refresh()} />
-
       <ConfirmDialog open={!!confirm} onClose={() => setConfirm(null)} danger busy={busy} title="Remove this client?" confirmLabel="Remove"
         body={<p className="text-sm">{confirm?.name ? <><b>{confirm.name}</b> (<span className="mono text-xs">{confirm.address}</span>)</> : <span className="mono text-xs">{confirm?.address}</span>} is cut off at once: its open connections through this node stop.</p>}
         onConfirm={async () => { const c = confirm; if (c && (await run(() => adminApi.exitRemove(c.address), 'Client removed'))) setConfirm(null); }} />
     </div>
-  );
-}
-
-/**
- * Who runs the exit (fips-exit's docs/web-of-trust.md, phase 1): the operator signs, with their own Nostr key and
- * their own signer, an event that says they run this exit until a date, and each advert then carries it; fips2go
- * and fips-exit-pay show the exit as run by that npub, confirmed until then. `fips-exit operator` prints the event
- * and takes it back signed, checking it as a client will: the page drives both through the helper. The operator's
- * secret key never comes here.
- */
-function Operator({ state, canEdit, helperVersion, installCommand, busy, setBusy, onTaken }: { state: ExitState; canEdit: boolean; helperVersion: number; installCommand: string; busy: boolean; setBusy: (busy: boolean) => void; onTaken: () => void }) {
-  // The page's busy state: the backend takes one change at a time, so a take beside a restart would be refused.
-  const toast = useToast();
-  const [days, setDays] = useState('182');
-  const [event, setEvent] = useState<string | null>(null);
-  const [signed, setSigned] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const advertRuns = state.advert?.active === 'active';
-  const op = state.operator;
-  const daysOk = /^[1-9][0-9]{0,2}$/.test(days) && Number(days) <= 366;
-  const until = op ? new Date(op.until * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '';
-  const print = async () => {
-    setBusy(true); setError(null);
-    try {
-      const r = await adminApi.exitOperatorPrint(Number(days));
-      if (r.ok && r.event) setEvent(r.event); else setError(r.error ?? 'fips-exit printed no event');
-    } catch (e) { setError((e as Error).message); }
-    finally { setBusy(false); }
-  };
-  const take = async () => {
-    setBusy(true); setError(null);
-    try {
-      const r = await adminApi.exitOperatorTake(signed.trim());
-      if (!r.ok) { setError(r.error ?? 'Not taken'); return; }
-      toast(r.advert ? 'ok' : 'info', r.advert ? 'Kept: the advert runs now and names you' : "Kept, but the advert's timer is not running: no advert names you until it is started");
-      setSigned(''); setEvent(null); onTaken();
-    } catch (e) { setError((e as Error).message); }
-    finally { setBusy(false); }
-  };
-  const copy = async () => {
-    if (!event) return;
-    const copied = await copyText(event);
-    toast(copied ? 'ok' : 'err', copied ? 'Copied' : 'Select it and copy it by hand');
-  };
-  return (
-    <Card title="Who runs it" hint="Your Nostr npub in each advert, with your signature: fips2go and fips-exit-pay show the exit as run by you.">
-      <KV items={[
-        ['Named', op ? <span className="mono text-xs break-all">{op.npub}</span> : <span className="text-ink-3">nobody</span>],
-        ...(op ? [['Until', <span>{until}{op.standing === 'soon' && <Chip tone="warn" className="ml-2">sign again soon</Chip>}{op.standing === 'over' && <Chip tone="crit" className="ml-2">not in the adverts</Chip>}</span>] as [string, ReactNode]] : []),
-      ]} />
-      {op?.standing === 'soon' && <p className="text-xs text-ink-2 mt-2">It runs out within 30 days: sign again before then, or the adverts stop naming you.</p>}
-      {op?.standing === 'over' && <p className="text-xs text-ink-2 mt-2">It runs out before an advert made now would, so the adverts name nobody: sign again.</p>}
-      {state.operatorError && <ErrorNote>{state.operatorError}</ErrorNote>}
-      {op && op.standing !== 'over' && !advertRuns && <p className="text-xs text-ink-2 mt-2">The advert's timer is not running: no advert is published, so no client sees who runs this exit until it is started (Settings).</p>}
-      {canEdit && !state.takesOperator && <p className="text-xs text-ink-3 mt-3">Naming who runs it needs fips-exit {OPERATOR_SINCE} or newer: update fips-exit first.</p>}
-      {canEdit && state.takesOperator && helperVersion < EXIT_OPERATOR_HELPER_VERSION && <p className="text-xs text-ink-3 mt-3">Naming who runs it needs helper v{EXIT_OPERATOR_HELPER_VERSION}: run <code>{installCommand}</code> on the node.</p>}
-      {canEdit && state.takesOperator && helperVersion >= EXIT_OPERATOR_HELPER_VERSION && (
-        <div className="grid gap-3 mt-3">
-          <div className="flex flex-wrap items-end gap-2">
-            <label className="grid gap-1 w-28"><span className="text-xs text-ink-3">For days (1 to 366)</span>
-              <input className="input" value={days} onChange={(e) => setDays(e.target.value.trim())} inputMode="numeric" maxLength={3} /></label>
-            <button className="btn sm" disabled={busy || !daysOk} onClick={() => void print()}>{op ? 'The event to sign again' : 'The event to sign'}</button>
-          </div>
-          {event && <div className="grid gap-2">
-            <p className="text-xs text-ink-2">Sign this event with your own Nostr key, with whatever you sign Nostr events with: Amber on a phone through fips-exit's <code>fips-exit-pay sign</code> (a QR code to scan), <code>nak</code>, a NIP-46 bunker or a browser extension. Then paste what it gives back below.</p>
-            <pre className="mono text-xs whitespace-pre-wrap break-all bg-surface-2 rounded-lg p-3">{event}</pre>
-            <div><button className="btn sm ghost" onClick={() => void copy()}>Copy</button></div>
-          </div>}
-          <label className="grid gap-1"><span className="text-xs text-ink-3">The signed event (JSON)</span>
-            <textarea className="input mono text-xs" rows={4} value={signed} onChange={(e) => setSigned(e.target.value)} spellCheck={false} placeholder='{"id": "…", "pubkey": "…", "sig": "…", …}' /></label>
-          <div><button className="btn sm primary" disabled={busy || !signed.trim()} onClick={() => void take()}>Take it back</button></div>
-          {error && <ErrorNote>{error}</ErrorNote>}
-          <p className="text-xs text-ink-3">fips-exit checks it as a client will, for this exit, and keeps it in <code>/etc/fips-exit/operator.json</code>. To end it sooner, delete that file; the last advert naming you runs out within three hours.</p>
-        </div>
-      )}
-    </Card>
   );
 }
 

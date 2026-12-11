@@ -125,38 +125,6 @@ Selling access moves real money. The wallet's seed is `/var/lib/fips-exit-payd/s
 reads. Read fips-exit's [Selling access](https://github.com/fr34aky/fips-exit/blob/main/docs/selling-access.md)
 before setting `ACCESS=paid`.
 
-## Who runs it
-
-From fips-exit 0.8.0, an exit's adverts can say who runs it: the operator signs, with their own Nostr key,
-an event saying that they run this exit until a date, and each advert then carries their key, the dates and
-their signature (fips-exit's [Web of Trust](https://github.com/fr34aky/fips-exit/blob/main/docs/web-of-trust.md),
-phase 1). fips2go and `fips-exit-pay find` check the signature and show the exit as *run by* that npub,
-confirmed until that date, with the name from the operator's Nostr profile. An exit that writes a key it
-holds no signature for is shown as *operator not confirmed*, without the key.
-
-The card **Who runs it** shows who is named, until when, and, from 30 days before that date, that it is
-time to sign again; once the date is closer than an advert lasts (three hours), the adverts name nobody.
-It checks the kept event as fips-exit does before an advert carries it, all but the signature (fips-exit
-checked that when it took the event back): an event signed for another exit's key (after the node was given
-a new identity, or a file copied from elsewhere), altered, or with dates out of bounds names nobody, and the
-card says why. It also says when the advert's timer is not running, since then no advert is published at
-all. Everyone with access sees it: the same is in every advert. An admin:
-
-1. chooses for how many days (182 unless changed; at most 366) and asks for **the event to sign**, which
-   `fips-exit operator --days N` makes for this exit;
-2. signs it elsewhere, with the operator's own key: Amber on a phone through fips-exit's
-   `fips-exit-pay sign` (it shows a QR code), `nak`, a NIP-46 bunker or a browser extension;
-3. pastes the signed event and **takes it back**: `fips-exit operator -` checks it as a client will (this
-   exit, a signature that holds, not the exit's own key, dates in bounds) and keeps it in
-   `/etc/fips-exit/operator.json`. The advert then runs at once, while its timer runs.
-
-![Who runs it: the operator named until a date near enough to sign again, and the event to sign](screenshots/exit-node-operator.png)
-
-The operator's secret key never reaches the node or the page. Signing again replaces the event. Deleting
-`/etc/fips-exit/operator.json` stops this exit naming them, within three hours; it does not stop whoever
-holds the exit's key from copying the signature out of an advert until the date it names, so an operator
-who may hand the exit over signs for fewer days.
-
 ## What it changes on the node
 
 Reading is unprivileged: the client list (`/etc/fips-exit/clients`) and the settings
@@ -190,18 +158,6 @@ starts the advert's unit once the file is written, if the advert's timer runs (w
 without starting a stopped timer). With an older helper only the default can be chosen for `ADVERT_MDNS`,
 which removes its line, and the backend refuses `on` and `off`.
 
-**Helper v17** adds who runs the exit:
-
-```text
-fips-ui-helper exit-operator-print [--days N]   runs: fips-exit operator [--days N]   (N from 1 to 366)
-fips-ui-helper exit-operator-take               runs: fips-exit operator -            <- the signed event on stdin (64 KiB at most)
-```
-
-fips-exit makes the event, checks the signed one and keeps it; the helper passes on only a number of days,
-or the event, bounded, and then starts the advert's unit as `--advert` does. A refusal, fips-exit's or of
-an event that is empty or too large, is `{"ok": false, "error"}`. The backend refuses both while
-the installed `fips-exit` is older than 0.8.0 (it has no `operator`).
-
 After updating fips-ui, run `sudo ./deploy/setup-local.sh` once to install the helper. Until then the page
 shows the state and says what is missing.
 
@@ -219,7 +175,7 @@ fips2go share. It is for display; the exit derives its own.
 ## API
 
 ```text
-GET  /api/exit/state                  {installed, unit, payd, advert, avahi: {active, enabled} | null, version, clients: [{address, inner, name, served}], clientsFile, config: {path, base, values, other, error?}, canInstall, operator: {npub, until, standing: ok | soon | over} | null, operatorError?, takesOperator (admins), error?}
+GET  /api/exit/state                  {installed, unit, payd, advert, avahi: {active, enabled} | null, version, clients: [{address, inner, name, served}], clientsFile, config: {path, base, values, other, error?}, canInstall, error?}
 GET  /api/exit/settings               [{key, section, label, help, placeholder?, choices?, readers}]
 GET  /api/exit/releases               {repo, latest: {tag, version, url, publishedAt} | null, error?}   (admin; ?refresh=1)
 POST /api/admin/exit/client           {who, name?}   who: an npub or a fips address
@@ -227,15 +183,11 @@ POST /api/admin/exit/client/remove    {who}
 POST /api/admin/exit/config           {set: {KEY: value}, base}   "" removes a key; base: the config's sha256 from /api/exit/state
 POST /api/admin/exit/install          {tag?}
 POST /api/admin/exit/update           {tag?}
-POST /api/admin/exit/operator/print   {days?}   -> {ok, event, detail}: the event for the operator to sign, or 422 {ok: false, error}
-POST /api/admin/exit/operator/take    {event}   the signed event, as JSON text -> {ok, detail, advert} or 422 {ok: false, error}
 POST /api/admin/service               {unit: "fips-exit" | "fips-exit-payd" | "fips-exit-advert", action}
 ```
 
 The reads are open to every role, except the releases, which are a request to GitHub, and the settings'
 values, which `/api/exit/state` gives admins only (the file names payout addresses and mints). The writes need the
 admin role, are refused on a read-only instance, and answer 409 while the installed helper is older than
-v14 (the clients and `fips-exit`), v15 (the rest) or, for `ADVERT_MDNS`, v16, or, for the operator, v17 (and while
-`fips-exit` is older than 0.8.0). A rejected setting answers 400 with the reason; a
-config, install or update the helper refused answers 422 with `error` and `detail` (the unit's journal), and a signed
-event fips-exit refused answers 422 with its reason as `error`.
+v14 (the clients and `fips-exit`), v15 (the rest) or, for `ADVERT_MDNS`, v16. A rejected setting answers 400 with the reason; a
+config, install or update the helper refused answers 422 with `error` and `detail` (the unit's journal).

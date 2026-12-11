@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- Exit node: **Who runs it** (0.19.0), as fips-exit 0.9.0 takes the
+  operator's tag out of its adverts again: it tied the operator's own Nostr
+  identity, in public, to a machine that carries strangers' traffic. The
+  helper is v16 again, without `exit-operator-print` and
+  `exit-operator-take`: `sudo ./deploy/setup-local.sh` installs it. An
+  operator who signed updates fips-exit to 0.9.0 on the Exit node page and
+  deletes `/etc/fips-exit/operator.json` on the node.
+
 ## [0.19.0] - 2026-12-11
 
 ### Added
