@@ -20,7 +20,9 @@ could install it here (Linux with systemd, not NixOS). Viewers see:
   is derived from 22 bits of the mesh address, so this is possible though rare); the exit serves the
   first and leaves the second out until one of them is removed;
 - whether the payment service and the advert run, whether Avahi runs where the advert is announced on the
-  local network, and (admins) the settings in `/etc/fips-exit/config`.
+  local network, and (admins) the settings in `/etc/fips-exit/config`;
+- **Last advert**: what the advert's last run did (fips-exit 0.12.0 on): whether it went out, what each relay
+  said, whether it is announced on the local network, and who runs the exit (below).
 
 Admins also get:
 
@@ -75,7 +77,7 @@ fips-exit's [Running an exit](https://github.com/fr34aky/fips-exit/blob/main/doc
 | Network | `WAN`, `MESH_IF`, `BLOCK_CIDRS`, `DNS_UPSTREAMS` |
 | Access | `ACCESS` (`allow-list` or `paid`), `CLIENT_COUNTS` |
 | Selling access | `PRICE_MSAT_PER_GB`, `PACKAGES`, `MINTS`, `PAY_PORT`, `WALLET_CAP`, `SWEEP_TO`, `SWEEP_ABOVE`, `CHANNEL_MINTS` |
-| Being found | `ADVERT_RELAYS`, `ADVERT_MDNS` (`off` or `on`), `ADVERT_NAME`, `ADVERT_ABOUT`, `COUNTRY` |
+| Being found | `ADVERT_RELAYS`, `ADVERT_MDNS` (`off` or `on`), `ADVERT_NAME`, `ADVERT_ABOUT`, `COUNTRY`, `OPERATOR` (an npub) |
 
 An empty field takes fips-exit's default and removes the key's line. Saving rewrites only the lines of the
 keys that changed. Comments, blank lines and keys the page does not edit stay as they are; the page lists
@@ -105,6 +107,30 @@ does not install or start Avahi. With it off, the page says so while the advert'
 run takes the file away.
 
 ![Being found: the advert on Nostr and on the local network, with Avahi running](screenshots/exit-node-advert.png)
+
+### Run by
+
+`OPERATOR` (fips-exit 0.11.0 on) is the npub of an organization that runs the exit and wants to be known for
+it ([Run by an organization](https://github.com/fr34aky/fips-exit/blob/main/docs/being-found.md#run-by-an-organization)).
+The advert names it, and fips2go and `fips-exit-pay find` show the exit as run by it where the organization's
+own signed list of its exits names this exit too; each advert carries that list to the relays that lack it.
+Empty, the exit is run by nobody. Like the relays it is read at each advert, so a change runs the advert at once
+if its timer runs. Saving an npub asks the installed script whether it reads the key, and refuses where it does
+not: 0.8.0 named an operator of its own, from a file, and 0.9.0 and 0.10.0 read no operator at all.
+
+The **Last advert** card shows what the advert's last run found: the organization's name, its newest list
+and its date, whether that list names this exit, and per relay whether the relay has the list, was given it,
+or refused it. Where the list does not name this exit, the card gives the command that makes one that does,
+the exits already on it and this one (`fips-exit-pay operator <npub> --exits "…" > list.json`), to be signed by
+the organization in any Nostr signer and published with `fips-exit-pay operator --publish`. fips-ui never
+holds the organization's key, and does not sign or publish the list.
+
+![Last advert: what each relay said of the advert and of the organization's list](screenshots/exit-node-last-advert.png)
+
+The card reads `/var/lib/fips-exit/advert.json`, which fips-exit (0.12.0 on) writes after each run of the
+advert, world-readable: everything in it is in the advert or was said by the relays. The backend reads it
+field by field, and leaves out whatever is not of its kind. Before 0.12.0, or before the first run, the card
+says there is no run to show; the advert's journal then has the same.
 
 If a restarted unit does not come back up (fips-exit-payd refuses a price or a package it cannot take, say),
 the previous file is put back and the units are
@@ -162,6 +188,9 @@ which removes its line, and the backend refuses `on` and `off`.
 `exit-operator-take`, for fips-exit 0.8.0's operator, which fips-exit 0.9.0 took out again; v18 is numbered
 past it so that a node with v17 is asked to run `sudo ./deploy/setup-local.sh`.
 
+**Helper v19** adds `OPERATOR` to the keys `exit-config-apply` writes, and takes nothing but an npub for it.
+With an older helper `OPERATOR` can only be emptied, which removes its line, and the backend refuses an npub.
+
 After updating fips-ui, run `sudo ./deploy/setup-local.sh` once to install the helper. Until then the page
 shows the state and says what is missing.
 
@@ -179,7 +208,9 @@ fips2go share. It is for display; the exit derives its own.
 ## API
 
 ```text
-GET  /api/exit/state                  {installed, unit, payd, advert, avahi: {active, enabled} | null, version, clients: [{address, inner, name, served}], clientsFile, config: {path, base, values, other, error?}, canInstall, error?}
+GET  /api/exit/state                  {installed, unit, payd, advert, avahi: {active, enabled} | null, version, clients: [{address, inner, name, served}], clientsFile, config: {path, base, values, other, error?}, canInstall, advertRun, error?}
+                                      advertRun: {at, advertised, why, event: {id, createdAt, expires, access} | null, relays: {url: said}, lan: string | null,
+                                                  operator: {npub, answered, list: {name, about, listAt, id, exits, namesThisExit} | null, relays: {url: said}} | null} | null
 GET  /api/exit/settings               [{key, section, label, help, placeholder?, choices?, readers}]
 GET  /api/exit/releases               {repo, latest: {tag, version, url, publishedAt} | null, error?}   (admin; ?refresh=1)
 POST /api/admin/exit/client           {who, name?}   who: an npub or a fips address
@@ -193,5 +224,5 @@ POST /api/admin/service               {unit: "fips-exit" | "fips-exit-payd" | "f
 The reads are open to every role, except the releases, which are a request to GitHub, and the settings'
 values, which `/api/exit/state` gives admins only (the file names payout addresses and mints). The writes need the
 admin role, are refused on a read-only instance, and answer 409 while the installed helper is older than
-v14 (the clients and `fips-exit`), v15 (the rest) or, for `ADVERT_MDNS`, v16. A rejected setting answers 400 with the reason; a
+v14 (the clients and `fips-exit`), v15 (the rest) or, for `ADVERT_MDNS`, v16 and, for `OPERATOR`, v19. A rejected setting answers 400 with the reason; a
 config, install or update the helper refused answers 422 with `error` and `detail` (the unit's journal).

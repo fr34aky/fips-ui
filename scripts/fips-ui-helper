@@ -90,6 +90,8 @@
 #                                     stopped. "advert": whether it was started
 #   (v17, fips-ui 0.19.0, also had exit-operator-print and exit-operator-take, for fips-exit 0.8.0's operator; v18
 #   is v16's verbs again, numbered past 17 so that an installed v17 counts as older and 17 keeps one meaning)
+#                                  (v19) exit-config-apply also takes OPERATOR, the npub of the organization that
+#                                     runs the exit (fips-exit 0.11.0 on), and nothing but an npub for it
 #
 # Environment overrides (also honoured under sudo only if the sudoers rule
 # passes them; the defaults are chosen per OS):
@@ -101,7 +103,7 @@
 set -euo pipefail
 umask 022
 
-HELPER_VERSION=18
+HELPER_VERSION=19
 OS=$(uname -s)
 BINARIES=(fips fipsctl fipstop fips-gateway)
 
@@ -381,7 +383,7 @@ EXIT_UNIT_FILES=(fips-exit.service fips-exit-payd.service fips-exit-advert.servi
 # The keys of /etc/fips-exit/config a new or changed line may set: server/exit.ts's EXIT_SETTINGS (a test holds
 # the two lists equal). Not FIPS_FIREWALL or FIPS_KEY, which name files the script reads as root, nor TUN, which
 # fips-exitd does not follow (its device is fipsexit0).
-EXIT_KEYS='WAN MESH_IF BLOCK_CIDRS DNS_UPSTREAMS ACCESS CLIENT_COUNTS PRICE_MSAT_PER_GB PACKAGES MINTS PAY_PORT WALLET_CAP SWEEP_TO SWEEP_ABOVE CHANNEL_MINTS ADVERT_RELAYS ADVERT_MDNS ADVERT_NAME ADVERT_ABOUT COUNTRY'
+EXIT_KEYS='WAN MESH_IF BLOCK_CIDRS DNS_UPSTREAMS ACCESS CLIENT_COUNTS PRICE_MSAT_PER_GB PACKAGES MINTS PAY_PORT WALLET_CAP SWEEP_TO SWEEP_ABOVE CHANNEL_MINTS ADVERT_RELAYS ADVERT_MDNS ADVERT_NAME ADVERT_ABOUT COUNTRY OPERATOR'
 MAX_EXIT_CONFIG_BYTES=65536
 # Keys whose values never leave this script, matched case-insensitively against the whole key.
 SECRET_KEYS='nsec|control_auth|secret|secret_key|private_key|password|passphrase|token|api_key|auth_token|psk|preshared_key|mnemonic|seed'
@@ -1215,6 +1217,8 @@ for n, line in enumerate(lines, 1):
         bad.append(f'line {n}: {key} is not a setting fips-ui writes'); continue
     if not (re.fullmatch(r'[A-Za-z0-9._:/@+-]*', value) or re.fullmatch(r'"[^"\\$`\x00-\x1f\x7f]*"', value)):
         bad.append(f'line {n}: {key}: a plain value, or one in double quotes without ", \\, $ or `')
+    elif key == 'OPERATOR' and not re.fullmatch(r'"?npub1[02-9ac-hj-np-z]{58}"?', value):
+        bad.append(f'line {n}: OPERATOR: an npub')
 if bad:
     print('\n'.join(bad[:20])); sys.exit(3)
 PY

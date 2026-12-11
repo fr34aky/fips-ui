@@ -71,8 +71,63 @@ export interface ExitState {
   config: ExitConfig;
   /** Whether the helper can install fips-exit here: Linux with systemd (its units), and not NixOS. */
   canInstall: boolean;
+  /** What the advert's last run did ({@link EXIT_ADVERT_STATE}); null before fips-exit 0.12.0, or before a run. */
+  advertRun: AdvertRun | null;
   /** Why the list could not be read, if it could not. */
   error?: string;
+}
+
+/** The organization's newest list as the advert's run found it on the relays. */
+export interface AdvertList { name: string; about: string; listAt: number; id: string; exits: string[]; namesThisExit: boolean }
+/** What a run of `fips-exit advert` did: written by fips-exit as root, read here as another program's file. */
+export interface AdvertRun {
+  at: number;
+  /** Whether the advert went anywhere: to a relay, or announced on the local network. */
+  advertised: boolean;
+  /** Why there was no advert, or what stopped the run. */
+  why: string | null;
+  event: { id: string; createdAt: number; expires: number; access: string } | null;
+  /** Each relay, and what it said: `accepted`, or why not. */
+  relays: Record<string, string>;
+  /** `announced`, what keeps it from being seen on the local network, or null with ADVERT_MDNS off. */
+  lan: string | null;
+  /** With OPERATOR set: the organization, its newest list, and what each relay had or was given. */
+  operator: { npub: string; answered: boolean; list: AdvertList | null; relays: Record<string, string> } | null;
+}
+
+/** A string from the file, control characters as spaces, cut to `most` characters (code points, as fips-exit counts). */
+const text = (v: unknown, most = 300): string | null => (typeof v === 'string' ? Array.from(v.replace(/[\x00-\x1f\x7f]/g, ' ')).slice(0, most).join('') : null);
+const count = (v: unknown): number | null => (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : null);
+/** A relay -> what it said map: at most 24 relays, each said in at most 300 characters. */
+const said = (v: unknown): Record<string, string> => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
+  return Object.fromEntries(Object.entries(v).slice(0, 24).flatMap(([relay, s]) => { const r = text(relay, 512), w = text(s); return r && w !== null ? [[r, w]] : []; }));
+};
+
+/** {@link AdvertRun} from the file's text, or null for one that is not such a file. Every field is checked: whatever
+ * else is in the file, or is not of its kind, is left out rather than shown. */
+export function parseAdvertRun(raw: string): AdvertRun | null {
+  let v: Record<string, unknown>;
+  try { v = JSON.parse(raw) as Record<string, unknown>; } catch { return null; }
+  if (!v || typeof v !== 'object' || Array.isArray(v) || count(v.at) === null || typeof v.advertised !== 'boolean') return null;
+  const e = v.event as Record<string, unknown> | null;
+  const event = e && typeof e === 'object' && typeof e.id === 'string' && /^[0-9a-f]{64}$/.test(e.id) && count(e.created_at) !== null && count(e.expires) !== null
+    ? { id: e.id, createdAt: e.created_at as number, expires: e.expires as number, access: text(e.access, 20) ?? '' } : null;
+  const o = v.operator as Record<string, unknown> | null;
+  let operator: AdvertRun['operator'] = null;
+  if (o && typeof o === 'object' && typeof o.npub === 'string' && MESH_NPUB_RE.test(o.npub)) {
+    const l = o.list as Record<string, unknown> | null;
+    const list = l && typeof l === 'object' && typeof l.id === 'string' && /^[0-9a-f]{64}$/.test(l.id) && count(l.list_at) !== null && typeof l.names_this_exit === 'boolean' && Array.isArray(l.exits)
+      ? { name: text(l.name, 40) ?? '', about: text(l.about, 200) ?? '', listAt: l.list_at as number, id: l.id, exits: (l.exits as unknown[]).filter((x): x is string => typeof x === 'string' && MESH_NPUB_RE.test(x)).slice(0, 100), namesThisExit: l.names_this_exit } : null;
+    operator = { npub: o.npub, answered: o.answered === true, list, relays: said(o.relays) };
+  }
+  return { at: v.at as number, advertised: v.advertised, why: text(v.why), event, relays: said(v.relays), lan: text(v.lan), operator };
+}
+
+/** The advert's last run, or null where fips-exit keeps none (before 0.12.0, or before its first run). */
+async function advertRun(): Promise<AdvertRun | null> {
+  const raw = await fs.promises.readFile(EXIT_ADVERT_STATE, 'utf8').catch(() => null);
+  return raw === null || raw.length > 64 * 1024 ? null : parseAdvertRun(raw);
 }
 
 // ------------------------------------------------------------------------------------------- settings
@@ -105,6 +160,10 @@ export const ADVERT_MDNS_SINCE = '0.7.0';
 /** The unit that announces it there, and the service file of Avahi's that the script writes for it. */
 export const AVAHI_UNIT = 'avahi-daemon.service';
 export const AVAHI_FILE = process.env.FIPS_EXIT_AVAHI_FILE ?? '/etc/avahi/services/fips-exit.service';
+/** The first fips-exit that names the organization running the exit (OPERATOR) and carries its list. */
+export const OPERATOR_SINCE = '0.11.0';
+/** What the advert's last run did, kept by fips-exit (0.12.0 on) for anyone to read: it is all public. */
+export const EXIT_ADVERT_STATE = process.env.FIPS_EXIT_ADVERT_STATE ?? '/var/lib/fips-exit/advert.json';
 const RELAY_RE = /^(wss?):\/\/([A-Za-z0-9.-]{1,253})(?::(\d{1,5}))?(\/[!-~]*)?$/;
 const HOST_LABEL_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 const MESH_NPUB_RE = /^npub1[02-9ac-hj-np-z]{58}$/;
@@ -172,6 +231,7 @@ export const EXIT_SETTINGS: SettingSpec[] = [
   { key: 'ADVERT_NAME', section: 'advert', label: 'Name', help: 'Up to 40 characters.', readers: ['payd'], check: (v) => v.length > 40 ? 'at most 40 characters' : null },
   { key: 'ADVERT_ABOUT', section: 'advert', label: 'About', help: 'A line about the exit, up to 200 characters.', readers: ['payd'], check: (v) => v.length > 200 ? 'at most 200 characters' : null },
   { key: 'COUNTRY', section: 'advert', label: 'Country', placeholder: 'CH', help: 'Where the exit\'s traffic leaves: two capital letters (ISO 3166).', readers: ['payd'], check: (v) => /^[A-Z]{2}$/.test(v) ? null : 'two capital letters, such as CH' },
+  { key: 'OPERATOR', section: 'advert', label: 'Run by', placeholder: 'npub1… of the organization', help: `The npub of the organization that runs this exit. fips2go and fips-exit-pay show the exit as run by it where its own signed list of its exits names this one too; each advert carries that list to the relays that lack it. Empty: run by nobody. Needs fips-exit ${OPERATOR_SINCE} or newer. Saving runs the advert at once while its timer runs.`, readers: [], check: (v) => MESH_NPUB_RE.test(v) ? null : 'an npub: npub1 and 58 more letters and digits' },
 ];
 const SPEC = new Map(EXIT_SETTINGS.map((s) => [s.key, s]));
 
@@ -225,19 +285,25 @@ export const readExitScript = (): Promise<string | null> => fs.promises.readFile
 
 /** Whether the fips-exit script reads ADVERT_MDNS (0.7.0 on): no older one names it. */
 export const scriptTakesMdns = (script: string): boolean => /\bADVERT_MDNS\b/.test(script);
+/** Whether the fips-exit script reads OPERATOR (0.11.0 on), the one with the organization's list: 0.8.0 named an
+ * operator too, from a file of its own, and no script between them reads the key. */
+export const scriptTakesOperator = (script: string): boolean => /\bOPERATOR_LIST_D\b/.test(script);
 
 /**
- * Why ADVERT_RELAYS or ADVERT_MDNS in `set` is more than the fips-exit installed does, or null. The script reads the
- * keys at every advert, so the script is asked (`script`, called only when ADVERT_RELAYS is set or ADVERT_MDNS is
- * on): whether it reads ADVERT_MDNS at all (0.7.0 on; an older one ignores it, and with no relays has no advert),
+ * Why ADVERT_RELAYS, ADVERT_MDNS or OPERATOR in `set` is more than the fips-exit installed does, or null. The script
+ * reads the keys at every advert, so the script is asked (`script`, called only when ADVERT_RELAYS or OPERATOR is set
+ * or ADVERT_MDNS is on): whether it reads OPERATOR (0.11.0 on), whether it reads ADVERT_MDNS at all (0.7.0 on; an older one ignores it, and with no relays has no advert),
  * whether it has a list for `default` (0.3.0 on; an older one takes the word for a relay), and how many relays it
  * takes, counted as it counts them: `default` expanded, each relay once.
  */
 export async function checkForInstalled(set: Record<string, string>, script: () => Promise<string | null>): Promise<string | null> {
   const list = words(set.ADVERT_RELAYS ?? '');
   const mdns = set.ADVERT_MDNS === 'on';
-  if (!list.length && !mdns) return null;
+  const operator = !!set.OPERATOR;
+  if (!list.length && !mdns && !operator) return null;
   const text = await script();
+  if (operator && text === null) return `OPERATOR: ${EXIT_SCRIPT} cannot be read, so whether it names the organization is not known`;
+  if (operator && !scriptTakesOperator(text!)) return `OPERATOR: needs fips-exit ${OPERATOR_SINCE} or newer, and the one installed does not read it: update fips-exit first`;
   if (mdns && text === null) return `ADVERT_MDNS: ${EXIT_SCRIPT} cannot be read, so whether it announces on the local network is not known`;
   if (mdns && !scriptTakesMdns(text!)) return `ADVERT_MDNS: needs fips-exit ${ADVERT_MDNS_SINCE} or newer, and the one installed does not read it: update fips-exit first`;
   if (!list.length) return null;
@@ -364,10 +430,10 @@ export async function state(admin = false): Promise<ExitState> {
   const { text: _text, ...read } = await readConfig();
   const values = admin ? Object.fromEntries(Object.entries(read.values).filter(([k]) => SPEC.has(k))) : {};
   const config = { ...read, values };
-  const none = { installed, unit: null, payd: null, advert: null, avahi: null, announced: false, operatorLeft: false, version: null, clients: [], clientsFile: EXIT_CLIENTS, config, canInstall };
+  const none = { installed, unit: null, payd: null, advert: null, avahi: null, announced: false, operatorLeft: false, version: null, clients: [], clientsFile: EXIT_CLIENTS, config, canInstall, advertRun: null };
   if (!installed) return none;
-  const [unit, payd, advert, avahi, version] = await Promise.all([unitState(), unitState(EXIT_UNITS.payd), unitState(EXIT_UNITS.advert), unitState(AVAHI_UNIT, true), binaryVersion(EXIT_DAEMON)]);
-  const base = { ...none, unit, payd, advert, avahi, announced: fs.existsSync(AVAHI_FILE), operatorLeft: fs.existsSync(EXIT_OPERATOR), version };
+  const [unit, payd, advert, avahi, version, run] = await Promise.all([unitState(), unitState(EXIT_UNITS.payd), unitState(EXIT_UNITS.advert), unitState(AVAHI_UNIT, true), binaryVersion(EXIT_DAEMON), advertRun()]);
+  const base = { ...none, unit, payd, advert, avahi, announced: fs.existsSync(AVAHI_FILE), operatorLeft: fs.existsSync(EXIT_OPERATOR), version, advertRun: run };
   try {
     const text = await fs.promises.readFile(EXIT_CLIENTS, 'utf8').catch((e: NodeJS.ErrnoException) => { if (e.code === 'ENOENT') return ''; throw e; });
     return { ...base, clients: parseClients(text) };

@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
-import { ipv6Bytes, fipsAddress, innerIpv4, parseClients, EXIT_NAME_RE, EXIT_SETTINGS, checkForInstalled, checkSetting, scriptRelays, scriptTakesMdns, parseConfig, quoteValue, readConfig, readersOf, renderConfig } from '../server/exit.ts';
+import { spawnSync } from 'node:child_process';
+import { ipv6Bytes, fipsAddress, innerIpv4, parseClients, EXIT_NAME_RE, EXIT_SETTINGS, checkForInstalled, checkSetting, parseAdvertRun, scriptRelays, scriptTakesMdns, scriptTakesOperator, parseConfig, quoteValue, readConfig, readersOf, renderConfig } from '../server/exit.ts';
 
 const inner = (a: string) => innerIpv4(ipv6Bytes(a)!);
 
@@ -165,6 +166,90 @@ test('the advert on the local network is on or off, and only a script that reads
   assert.equal(await check({ ADVERT_MDNS: 'off' }, SCRIPT_020), null);
   // The relays are still counted beside it.
   assert.match((await check({ ADVERT_MDNS: 'on', ADVERT_RELAYS: `default ${own(6).join(' ')}` }, SCRIPT_070))!, /at most 12 relays, and this is 13/);
+});
+
+// What fips-exit 0.11.0's script names its list by; 0.8.0 had an operator of its own, and no list.
+const SCRIPT_0110 = `${SCRIPT_070}OPERATOR_LIST_D = "fips-exit-operator-list"\n    operator = config.get("OPERATOR", "")\n`;
+const SCRIPT_080 = `${SCRIPT_070}OPERATOR = "/etc/fips-exit/operator.json"\n`;
+const ORG = 'npub1lx2m36mtzpvae7caw6tphqzhuyufg82y63p8lvd8n6nvkdkw0thq08hdpz';
+
+test('the organization running the exit is an npub, and only a script with its list is told it', async () => {
+  assert.equal(checkSetting('OPERATOR', ORG), null);
+  assert.equal(checkSetting('OPERATOR', ''), null, 'empty: run by nobody');
+  for (const v of ['npub1short', ORG.replace('npub', 'nsec'), `${ORG} ${ORG}`, ORG.toUpperCase(), `${ORG}b`]) assert.notEqual(checkSetting('OPERATOR', v), null, v);
+  assert.deepEqual(readersOf(['OPERATOR']), [], 'read at each advert, by the script: nothing to restart');
+  assert.equal(scriptTakesOperator(SCRIPT_0110), true);
+  assert.equal(scriptTakesOperator(SCRIPT_080), false, '0.8.0 named its own operator, from a file');
+  assert.equal(scriptTakesOperator(SCRIPT_070), false);
+  const check = (set: Record<string, string>, script: string | null) => checkForInstalled(set, () => Promise.resolve(script));
+  assert.equal(await check({ OPERATOR: ORG }, SCRIPT_0110), null);
+  assert.match((await check({ OPERATOR: ORG }, SCRIPT_080))!, /^OPERATOR: needs fips-exit 0\.11\.0 or newer/);
+  assert.match((await check({ OPERATOR: ORG, ADVERT_RELAYS: 'default' }, SCRIPT_070))!, /^OPERATOR: needs fips-exit 0\.11\.0/);
+  assert.match((await check({ OPERATOR: ORG }, null))!, /^OPERATOR: .* cannot be read/);
+  // Emptied, any script is fine: one that never read it names nobody anyway.
+  let reads = 0;
+  assert.equal(await checkForInstalled({ OPERATOR: '' }, () => { reads++; return Promise.resolve(SCRIPT_020); }), null);
+  assert.equal(reads, 0);
+});
+
+/** The helper's own check of a new settings file, run as it runs it: exit 0 to install, 3 with the reasons. */
+function helperCheck(lines: string[]): { status: number | null; out: string } {
+  const helper = fs.readFileSync(new URL('../scripts/fips-ui-helper', import.meta.url), 'utf8');
+  const py = /^read -r -d '' EXIT_CONFIG_PY <<'PY' \|\| true\n([\s\S]*?)\nPY$/m.exec(helper)![1];
+  const keys = /^EXIT_KEYS='([A-Z0-9_ ]+)'$/m.exec(helper)![1];
+  const dir = fs.mkdtempSync(new URL('./.tmp-helper-', import.meta.url).pathname);
+  try {
+    fs.writeFileSync(`${dir}/check.py`, py); fs.writeFileSync(`${dir}/new`, lines.join('\n') + '\n'); fs.writeFileSync(`${dir}/old`, '');
+    const r = spawnSync('python3', ['-I', `${dir}/check.py`, `${dir}/new`, `${dir}/old`, keys], { encoding: 'utf8' });
+    return { status: r.status, out: r.stdout };
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
+test('the helper takes an npub for OPERATOR, and nothing else', { skip: spawnSync('python3', ['-c', '']).status !== 0 && 'no python3' }, () => {
+  assert.equal(helperCheck([`OPERATOR=${ORG}`]).status, 0);
+  assert.equal(helperCheck([`OPERATOR="${ORG}"`]).status, 0);
+  assert.equal(helperCheck(['OPERATOR=']).status, 3, 'emptied, the page removes the line rather than write it');
+  for (const v of ['npub1short', ORG.replace('npub', 'nsec'), 'default']) {
+    const r = helperCheck([`OPERATOR=${v}`]);
+    assert.equal(r.status, 3, v); assert.match(r.out, /OPERATOR: an npub/);
+  }
+  assert.equal(helperCheck(['ADVERT_NAME=htpc', `OPERATOR=${ORG}`]).status, 0);
+});
+
+const ID = 'ab'.repeat(32);
+const RUN = {
+  at: 1765400000, advertised: true, why: null,
+  event: { id: ID, created_at: 1765400000, expires: 1765410800, access: 'paid' },
+  relays: { 'wss://relay.example': 'accepted', 'ws://npub1x.fips': 'not tried: no address' },
+  lan: 'announced',
+  operator: { npub: ORG, answered: true, list: { name: 'Example', about: 'exits', list_at: 1765300000, id: ID, exits: [ORG], names_this_exit: true }, relays: { 'wss://relay.example': 'has it' } },
+};
+
+test('the advert\'s last run is read field by field, and nothing else of the file is shown', () => {
+  const r = parseAdvertRun(JSON.stringify(RUN))!;
+  assert.deepEqual(r, {
+    at: 1765400000, advertised: true, why: null,
+    event: { id: ID, createdAt: 1765400000, expires: 1765410800, access: 'paid' },
+    relays: RUN.relays, lan: 'announced',
+    operator: { npub: ORG, answered: true, list: { name: 'Example', about: 'exits', listAt: 1765300000, id: ID, exits: [ORG], namesThisExit: true }, relays: { 'wss://relay.example': 'has it' } },
+  });
+  // A run with nothing to advertise: no event, no relays, no operator.
+  assert.deepEqual(parseAdvertRun(JSON.stringify({ at: 1, advertised: false, why: 'no relays', event: null, relays: {}, lan: null, operator: null })),
+    { at: 1, advertised: false, why: 'no relays', event: null, relays: {}, lan: null, operator: null });
+  // Not a run at all.
+  for (const raw of ['', 'nope', '[]', 'null', '{}', JSON.stringify({ ...RUN, at: -1 }), JSON.stringify({ ...RUN, advertised: 'yes' })]) assert.equal(parseAdvertRun(raw), null, raw);
+  // What is not of its kind is left out: a bad event id, a list whose exits are not npubs, words that are not text.
+  const odd = parseAdvertRun(JSON.stringify({ ...RUN, event: { ...RUN.event, id: 'x' }, relays: { a: 'accepted', b: 7 }, lan: 3,
+    operator: { ...RUN.operator, list: { ...RUN.operator.list, exits: [ORG, 'nsec1', 5] } } }))!;
+  assert.equal(odd.event, null); assert.deepEqual(odd.relays, { a: 'accepted' }); assert.equal(odd.lan, null);
+  assert.deepEqual(odd.operator!.list!.exits, [ORG]);
+  assert.equal(parseAdvertRun(JSON.stringify({ ...RUN, operator: { ...RUN.operator, npub: 'npub1short' } }))!.operator, null);
+  // Control characters become spaces, and long words are cut.
+  const loud = parseAdvertRun(JSON.stringify({ ...RUN, why: `a\u001b[31mb${'x'.repeat(500)}` }))!;
+  assert.equal(loud.why!.length, 300); assert.match(loud.why!, /^a \[31mb/);
+  // Counted in characters, as fips-exit counts the name's 40: an emoji is not cut in half.
+  const name = `${'n'.repeat(39)}\u{1F30D}x`;
+  assert.equal(parseAdvertRun(JSON.stringify({ ...RUN, operator: { ...RUN.operator, list: { ...RUN.operator.list, name } } }))!.operator!.list!.name, `${'n'.repeat(39)}\u{1F30D}`);
 });
 
 test('a changed key restarts the units that read it', () => {
