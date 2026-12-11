@@ -48,6 +48,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it is off. It was installed unverified, while every other install fips-ui
   makes (fresh fips installs, fips-pub-domains, fips-exit) already refused
   one.
+- The Node manager passes back only JSON and event streams from a managed
+  node (`/api/fleet/nodes/<npub>/api/…`); anything else is refused with an
+  error. Until now a node could answer with a page of its own, which then
+  ran in the manager's origin. A link the node put on its own pages (a
+  relative release-notes address on the Upgrade page) was enough for that
+  page to change the manager's access list: root on the manager through the
+  helper, and admin on every node it manages.
+- Every API answer, a managed node's forwarded ones included, is sent with
+  `X-Content-Type-Options: nosniff` and `Content-Security-Policy:
+  default-src 'none'; frame-ancestors 'none'; sandbox`, so that one opened
+  as a page runs nothing. Every answer, the frontend's pages included, is
+  sent with `X-Frame-Options: DENY` and `frame-ancestors 'none'`: no other
+  site can show the dashboard in a frame.
+- Release and commit links whose address comes from a node or from GitHub
+  (Upgrade, Exit node, Public domains, the fips-ui update card and badge)
+  are links only to `https://github.com/`; any other address is shown as
+  text.
 
 ## [0.20.0] - 2026-12-11
 

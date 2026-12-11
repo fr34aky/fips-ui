@@ -55,9 +55,11 @@ reads `#/node/<npub>/<page>`; the header and the sidebar say which node is open 
 
 Behind it, this node's backend forwards the browser's requests to the node's own API over the mesh
 (`/api/fleet/nodes/<npub>/api/…`, GET and POST, streams included). Only `accept` and `last-event-id` travel
-upstream, never this node's token or cookies; `set-cookie` never comes back. A node that answers with a
-token prompt (its main listener instead of its mesh listener) is reported as unreachable rather than passed
-through, so the manager's own token dialog never opens for it. A node that refuses this node's npub shows
+upstream, never this node's token or cookies; `set-cookie` never comes back. Only JSON and event streams come
+back, with the headers of this node's own API answers: an answer of any other type is refused, because a page
+from the node would run in this node's origin, with this node's rights over its own API. A node that answers
+with a token prompt (its main listener instead of its mesh listener) is reported as unreachable rather than
+passed through, so the manager's own token dialog never opens for it. A node that refuses this node's npub shows
 what to do on it. When a managed node's fips-ui updates itself, it builds the new version first (minutes on
 a small machine) and then restarts: the page waits and continues without reloading, and the overview shows
 the node as *restarting* once it is away (probed every 15 seconds while still up, every five once away, for

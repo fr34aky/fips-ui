@@ -7,8 +7,9 @@ import { api, getApiBase, usePoll } from '../lib/api';
 import { hashFor } from '../lib/route';
 import { DAEMON_INSTALL_HELPER, PEER_SPEC_RE, TEST_PEER } from '../lib/fipsInstall';
 import { UiUpdateCard } from '../components/UiUpdateCard';
-import { Copyable, Modal } from '../components/ui';
+import { Copyable, Modal, RemoteLink } from '../components/ui';
 import { fmtAgo, fmtBytes, fmtDuration, fmtTime } from '../lib/format';
+import { GITHUB } from '../lib/links';
 import { upgradeApi, useUpgradeJob, type ConfigMergeResult, type Backup, type JobSummary, type StepInfo, type UpgradeSource, type UpgradeStatus } from '../lib/upgrade';
 
 // ---------------------------------------------------------------------------
@@ -234,7 +235,7 @@ function ReleaseCard({ st, disabled, onInstall }: { st: UpgradeStatus | null; di
         <>
           <div>
             <div className="text-2xl font-semibold tracking-tight flex items-center gap-2">{rel.tag}{rel.prerelease && <span className="chip warn">pre-release</span>}</div>
-            <div className="text-xs text-ink-2 mt-1">Published {fmtAgo(Date.parse(rel.publishedAt))} · {rel.asset ? <>{rel.asset.name} · {fmtBytes(rel.asset.size)}</> : <span className="text-serious">{st.platform.pfsense ? `no pfSense package for ${st.platform.pfsense.abi} in this release` : `no artifact for ${st.platform.os}/${st.platform.arch}`}</span>} · {rel.checksums ? 'checksum published' : 'no checksum file'} · <a href={rel.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:text-ink">release page <ExternalLink size={11} /></a></div>
+            <div className="text-xs text-ink-2 mt-1">Published {fmtAgo(Date.parse(rel.publishedAt))} · {rel.asset ? <>{rel.asset.name} · {fmtBytes(rel.asset.size)}</> : <span className="text-serious">{st.platform.pfsense ? `no pfSense package for ${st.platform.pfsense.abi} in this release` : `no artifact for ${st.platform.os}/${st.platform.arch}`}</span>} · {rel.checksums ? 'checksum published' : 'no checksum file'} · <RemoteLink href={rel.url} hosts={GITHUB} className="inline-flex items-center gap-1 hover:text-ink">release page <ExternalLink size={11} /></RemoteLink></div>
           </div>
           {rel.notes && (
             <div>
@@ -274,14 +275,14 @@ function MasterCard({ st, disabled, toolchainOk, missing, onInstall }: { st: Upg
           <div>
             <div className="text-2xl font-semibold tracking-tight mono">{m.sha.slice(0, 10)}</div>
             <div className="text-xs text-ink-2 mt-1 truncate" title={m.subject}>{m.subject}</div>
-            <div className="text-xs text-ink-3 mt-0.5">Committed {fmtAgo(Date.parse(m.date))}{m.ahead ? <> · <b className="text-ink-2">{m.ahead.ahead_by}</b> commit{m.ahead.ahead_by === 1 ? '' : 's'} ahead of installed</> : null} · <a href={m.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:text-ink">view <ExternalLink size={11} /></a></div>
+            <div className="text-xs text-ink-3 mt-0.5">Committed {fmtAgo(Date.parse(m.date))}{m.ahead ? <> · <b className="text-ink-2">{m.ahead.ahead_by}</b> commit{m.ahead.ahead_by === 1 ? '' : 's'} ahead of installed</> : null} · <RemoteLink href={m.url} hosts={GITHUB} className="inline-flex items-center gap-1 hover:text-ink">view <ExternalLink size={11} /></RemoteLink></div>
           </div>
           {m.ahead && m.ahead.commits.length > 0 && (
             <div>
               <button className="btn ghost sm -ml-2" onClick={() => setShowCommits((v) => !v)}>{showCommits ? <ChevronDown size={14} /> : <ChevronRight size={14} />} What changed</button>
               {showCommits && (
                 <ul className="mt-1 max-h-56 overflow-auto rounded-lg bg-surface-2 p-2 text-xs grid gap-1">
-                  {m.ahead.commits.map((c) => <li key={c.sha} className="flex gap-2 items-start"><GitCommitHorizontal size={13} className="mt-0.5 flex-none text-ink-3" /><a href={c.url} target="_blank" rel="noreferrer" className="mono text-ink-3 hover:text-ink flex-none">{c.sha.slice(0, 8)}</a><span className="text-ink-2 truncate" title={c.subject}>{c.subject}</span></li>)}
+                  {m.ahead.commits.map((c) => <li key={c.sha} className="flex gap-2 items-start"><GitCommitHorizontal size={13} className="mt-0.5 flex-none text-ink-3" /><RemoteLink href={c.url} hosts={GITHUB} className="mono text-ink-3 hover:text-ink flex-none">{c.sha.slice(0, 8)}</RemoteLink><span className="text-ink-2 truncate" title={c.subject}>{c.subject}</span></li>)}
                 </ul>
               )}
             </div>

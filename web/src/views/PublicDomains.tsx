@@ -3,10 +3,11 @@ import { Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { parseDocument } from 'yaml';
 import type { Health, PubdomAttestation, PubdomCheckDns, PubdomFileText, PubdomPin, PubdomReleases, PubdomResolverStatus, PubdomServerStatus, PubdomSide, PubdomState, PubdomZone, PubdomZones } from '../lib/types';
 import { api, usePoll, useLive } from '../lib/api';
-import { Card, Chip, ConfirmDialog, Copyable, Empty, ErrorNote, KV, Modal, Segmented, Skeleton, useToast } from '../components/ui';
+import { Card, Chip, ConfirmDialog, Copyable, Empty, ErrorNote, KV, Modal, RemoteLink, Segmented, Skeleton, useToast } from '../components/ui';
 import { NpubInline } from '../components/PeerName';
 import { adminApi, withResult, PUBDOM_HELPER_VERSION, PUBDOM_INSTALL_HELPER_VERSION, type HelperInfo, type PubdomInstallResult, type PubdomResult } from '../lib/admin';
 import { fmtAgo, fmtDuration, fmtTime, shortKey } from '../lib/format';
+import { GITHUB } from '../lib/links';
 
 // Public domain names over fips (fr34aky/fips-pub-domains, docs/webui.md): what this node serves
 // (fips-pubdom-server) and what it resolves (fips-pubdomd), read from their control sockets. Viewers see
@@ -105,7 +106,7 @@ function UnitCard({ tab, side, releases, can, onChanged }: { tab: Tab; side: Pub
       <KV items={[
         ['Unit', u ? <span className="flex items-center gap-2"><Chip tone={tone}>{u.active === 'active' ? 'running' : u.active}{u.sub && u.sub !== 'running' && u.sub !== 'dead' ? ` (${u.sub})` : ''}</Chip><span className="text-xs text-ink-3">{u.enabled === 'enabled' ? 'starts at boot' : u.enabled ? `${u.enabled} at boot` : ''}</span></span> : <span className="text-ink-3">no systemd unit found{side.running ? ' (running by hand)' : ''}</span>],
         ['Installed', side.version ? <span className="mono">{side.version}</span> : <span className="text-ink-3">{BIN[tab]} not found on this node's PATH</span>],
-        ['Newest release', latest ? <span className="flex items-center gap-2 flex-wrap"><a className="mono underline" href={latest.url} target="_blank" rel="noreferrer">{latest.version}</a>{newer ? <Chip tone="accent" dot={false}>newer</Chip> : side.version ? <span className="text-xs text-ink-3">up to date</span> : null}{newer && can.install && <button className="btn sm primary" disabled={!!busy} onClick={() => setConfirm(true)}>{busy === 'update' ? 'Updating…' : `Update to ${latest.version}`}</button>}</span> : releases?.error ? <span className="text-xs text-warn">{releases.error}</span> : can.admin ? <Skeleton className="h-4 w-24" /> : <span className="text-ink-3">—</span>],
+        ['Newest release', latest ? <span className="flex items-center gap-2 flex-wrap"><RemoteLink className="mono underline" href={latest.url} hosts={GITHUB}>{latest.version}</RemoteLink>{newer ? <Chip tone="accent" dot={false}>newer</Chip> : side.version ? <span className="text-xs text-ink-3">up to date</span> : null}{newer && can.install && <button className="btn sm primary" disabled={!!busy} onClick={() => setConfirm(true)}>{busy === 'update' ? 'Updating…' : `Update to ${latest.version}`}</button>}</span> : releases?.error ? <span className="text-xs text-warn">{releases.error}</span> : can.admin ? <Skeleton className="h-4 w-24" /> : <span className="text-ink-3">—</span>],
       ]} />
       {result && !result.ok && <div className="mt-2"><ErrorNote><div>{result.error}</div>{result.detail && <pre className="mt-1 text-xs whitespace-pre-wrap">{result.detail}</pre>}</ErrorNote></div>}
       <ConfirmDialog open={confirm} onClose={() => setConfirm(false)} busy={busy === 'update'} title={`Update fips-pub-domains to ${latest?.version}?`} confirmLabel="Update"
