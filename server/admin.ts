@@ -12,7 +12,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { isMeshPrefix } from './net6.ts';
 import { readJsonBody, BodyError, sendJson } from './http.ts';
-import { fipsAddress, EXIT_NAME_RE, checkForInstalled, checkSetting, parseConfig, readConfig, readExitScript, readersOf, renderConfig } from './exit.ts';
+import { fipsAddress, EXIT_NAME_RE, OPERATOR_MAX_BYTES, OPERATOR_SINCE, checkForInstalled, checkSetting, parseConfig, readConfig, readExitScript, readersOf, renderConfig, scriptTakesOperator } from './exit.ts';
 import { unitStates } from './system.ts';
 import type { RawScan } from './security.ts';
 
@@ -31,6 +31,8 @@ export const EXIT_HELPER_VERSION = 14;
 export const EXIT_MANAGE_HELPER_VERSION = 15;
 /** Helper version that writes ADVERT_MDNS, the advert on the local network; an older one refuses the line. */
 export const EXIT_MDNS_HELPER_VERSION = 16;
+/** Helper version with exit-operator-print and exit-operator-take: who runs the exit (`fips-exit operator`). */
+export const EXIT_OPERATOR_HELPER_VERSION = 17;
 // Above the helper's own worst case: four dnf steps of 5 minutes, the restart checks (4 minutes) and the rest.
 const SECURITY_SCAN_TIMEOUT = 30 * 60_000;
 // Worst case for config-apply: stop timeout (90 s) + health window (45 s), twice when it rolls back, plus margin.
@@ -360,8 +362,9 @@ export function createAdminHandler(opts: AdminOptions) {
       if (busy) { sendJson(res, 409, { error: busy }); return true; }
       // The lock is taken before the body is read, so an upgrade cannot start in that window.
       return await exclusive(async () => {
-      // fips.yaml may be up to 256 KiB, which JSON escaping can roughly double.
-      const body = await readJsonBody(req, sub === '/config' ? 1024 * 1024 : undefined);
+      // fips.yaml may be up to 256 KiB, which JSON escaping can roughly double; an operator's event is 64 KiB at most,
+      // and escaped (\u0000) it can take six times that.
+      const body = await readJsonBody(req, sub === '/config' ? 1024 * 1024 : sub === '/exit/operator/take' ? 6 * OPERATOR_MAX_BYTES + 1024 : undefined);
 
       if (sub === '/config') {
         const yaml = body.yaml;
@@ -519,6 +522,32 @@ export function createAdminHandler(opts: AdminOptions) {
         // Up to two restarts of each unit (the change, and the rollback), each up to systemd's stop timeout.
         const result = await helperJson<Record<string, unknown>>(['exit-config-apply', '--base', base, ...(restart.length ? ['--restart', restart.join(',')] : []), ...(advert ? ['--advert'] : [])], next, 10 * 60_000);
         sendJson(res, result.ok ? 200 : 422, { ...result, keys: changed }); return true;
+      }
+      // Who runs the exit: the event for the operator to sign (`fips-exit operator [--days N]`), and the signed event
+      // taken back (`fips-exit operator -`), which fips-exit checks and keeps; the advert then runs at once if its
+      // timer runs. The operator signs elsewhere, with their own key.
+      if (sub === '/exit/operator/print' || sub === '/exit/operator/take') {
+        await requireExitHelper('naming who runs the exit');
+        const h = await helperInfo();
+        if ((h.version ?? 0) < EXIT_OPERATOR_HELPER_VERSION) throw new Conflict(`naming who runs the exit needs helper v${EXIT_OPERATOR_HELPER_VERSION} (installed: ${h.version ? `v${h.version}` : 'none'}); run sudo ./deploy/setup-local.sh`);
+        const script = await readExitScript();
+        if (script === null || !scriptTakesOperator(script)) throw new Conflict(`naming who runs the exit needs fips-exit ${OPERATOR_SINCE} or newer: update fips-exit first`);
+        if (sub === '/exit/operator/print') {
+          const { days } = body as { days?: unknown };
+          if (days !== undefined && (typeof days !== 'number' || !Number.isInteger(days) || days < 1 || days > 366)) throw new BodyError(400, 'days must be a whole number from 1 to 366');
+          const result = await helperJson<Record<string, unknown>>(['exit-operator-print', ...(days === undefined ? [] : ['--days', String(days)])]);
+          sendJson(res, result.ok ? 200 : 422, result); return true;
+        }
+        const { event } = body as { event?: unknown };
+        if (typeof event !== 'string' || !event.trim()) throw new BodyError(400, 'event must be the signed event, as JSON');
+        // fips-exit decides whether it holds, from the text as it was pasted: what is measured is what the helper reads.
+        const sent = event.trim() + '\n';
+        if (Buffer.byteLength(sent) > OPERATOR_MAX_BYTES) throw new BodyError(413, `the event is larger than ${OPERATOR_MAX_BYTES} bytes`);
+        let parsed: unknown;
+        try { parsed = JSON.parse(sent); } catch { throw new BodyError(400, 'the signed event is not JSON'); }
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new BodyError(400, 'the signed event must be one JSON object');
+        const result = await helperJson<Record<string, unknown>>(['exit-operator-take'], sent);
+        sendJson(res, result.ok ? 200 : 422, result); return true;
       }
       if (sub === '/service') {
         const { unit, action } = body as { unit?: unknown; action?: unknown };
