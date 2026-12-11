@@ -220,7 +220,7 @@ function LastAdvert({ run, error, operatorSet }: { run: AdvertRun | null; error:
               <>
                 {changed && <p className="text-xs text-warn">{changed}</p>}
                 <KV items={[
-                  ['Organization', <Copyable text={op.npub} mono={false} display={list?.name ? <span><b>{list.name}</b> <span className="mono text-xs text-ink-3">{shortKey(op.npub, 12, 6)}</span></span> : <span className="mono text-xs">{shortKey(op.npub, 12, 6)}</span>} />],
+                  ['Organization', <Copyable text={op.npub} mono={false} className="max-w-full" display={list?.name ? <span><b>{list.name}</b> <span className="mono text-xs text-ink-3">{shortKey(op.npub, 12, 6)}</span></span> : <span className="mono text-xs">{shortKey(op.npub, 12, 6)}</span>} />],
                   ['Its list', list
                     ? <span className="flex flex-wrap items-center gap-2">{list.namesThisExit ? <Chip tone="good" dot={false}>names this exit</Chip> : <Chip tone="warn" dot={false}>does not name this exit</Chip>}<span className="text-xs text-ink-3">of {fmtTime(list.listAt * 1000, true)}, {list.exits.length} exit{list.exits.length === 1 ? '' : 's'}</span></span>
                     : <Chip tone="warn" dot={false}>{op.answered ? 'no relay has one' : 'no relay answered'}</Chip>],

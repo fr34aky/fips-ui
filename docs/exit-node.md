@@ -131,6 +131,8 @@ command. The exit's npub in the command is the advert's own (fips-exit's `FIPS_K
 not be the node's. To admins the card also says when `OPERATOR` has changed since the run. fips-ui never holds
 the organization's key, and does not sign or publish the list.
 
+![Run by: the organization's list does not name this exit, and the command that makes one that does](screenshots/exit-node-run-by-list.png)
+
 The card reads `/var/lib/fips-exit/advert.json`, which fips-exit (0.12.0 on) writes after each run of the
 advert, world-readable: everything in it is in the advert or was said by the relays. The backend reads it
 field by field, and leaves out whatever is not of its kind. Before 0.12.0, or before the first run, there is
