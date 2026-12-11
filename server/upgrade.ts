@@ -88,7 +88,9 @@ export interface ConfigMergeResult {
 export type ConfigMergeHook = (a: { oldTemplate: string; newTemplate: string; fromRev: string; toRef: string; apply: boolean; restartedAt: number; log: (msg: string) => void }) => Promise<ConfigMergeResult>
 export const TEMPLATE_PATH = 'packaging/common/fips.yaml'
 
-export interface JobResult { stagedVersion?: string; backupId?: string; restarted?: boolean; runningVersion?: string; stageDir?: string; artifact?: string; config?: ConfigMergeResult }
+/** An upgrade whose new daemon did not come back, rolled back by itself: to which backup, and whether the old one answers. */
+export interface AutoRollback { backupId: string; ok: boolean; error?: string }
+export interface JobResult { stagedVersion?: string; backupId?: string; restarted?: boolean; runningVersion?: string; stageDir?: string; artifact?: string; config?: ConfigMergeResult; rolledBack?: AutoRollback }
 
 export type JobKind = 'upgrade' | 'rollback' | 'toolchain' | 'helper' | 'install'
 
@@ -336,7 +338,24 @@ function cmpWord(c: number): 'newer' | 'same' | 'older' { return c > 0 ? 'newer'
 // GitHub
 // ---------------------------------------------------------------------------
 
-interface GhRelease { tag_name: string; name: string; published_at: string; html_url: string; prerelease: boolean; body: string; assets: { name: string; size: number; browser_download_url: string }[] }
+export interface GhRelease { tag_name: string; name: string; published_at: string; html_url: string; prerelease: boolean; body: string; assets: { name: string; size: number; browser_download_url: string }[] }
+type GhAsset = GhRelease['assets'][number]
+
+/**
+ * The artifact for this platform in a release, and the checksum file it is verified against. A release without
+ * that file is refused, like every other install fips-ui makes (the helper's daemon-install, fips-pub-domains,
+ * fips-exit): what was downloaded could not be told from what was published.
+ */
+export function releaseFiles(r: GhRelease, P: Pick<Platform, 'os' | 'arch' | 'assetPattern' | 'checksumFile' | 'pfsense'>): { asset: GhAsset; sums: GhAsset } {
+  const asset = r.assets.find((a) => P.assetPattern.test(a.name))
+  if (!asset && P.pfsense) throw new Error(P.pfsense.tag
+    ? `release ${r.tag_name} publishes no pfSense package for ${P.pfsense.abi} (fips-…-pfsense-${P.pfsense.tag}-${P.arch}.pkg); the FreeBSD package does not work on pfSense, so nothing is installed`
+    : `no pfSense package is known for ${P.pfsense.abi}; set FIPS_UI_PFSENSE_PRODUCT to the product tag in the package name (e.g. ce2.9-plus26) or install by hand`)
+  if (!asset) throw new Error(`release ${r.tag_name} publishes no artifact for ${P.os}/${P.arch} (${r.assets.map((a) => a.name).join(', ')})`)
+  const sums = r.assets.find((a) => a.name === P.checksumFile)
+  if (!sums) throw new Error(`release ${r.tag_name} publishes no ${P.checksumFile}, so ${asset.name} cannot be verified; nothing is installed (install it by hand if you trust it)`)
+  return { asset, sums }
+}
 interface GhCommit { sha: string; commit: { message: string; committer: { date: string } }; html_url: string }
 
 /**
@@ -406,7 +425,7 @@ export const PEER_SPEC_RE = /^npub1[02-9ac-hj-np-z]{58}@(udp|tcp)\/([A-Za-z0-9.-
 
 class CancelledError extends Error { constructor() { super('cancelled by operator'); this.name = 'CancelledError' } }
 
-class Job {
+export class Job {
   readonly id = nowId()
   state: JobState = 'queued'
   cancellable = true
@@ -459,6 +478,8 @@ class Job {
   info(msg: string): void { this.write('sys', msg) }
 
   defineSteps(steps: [string, string][]): void { this.steps = steps.map(([name, label]) => ({ name, label, state: 'pending' })); this.emitState() }
+  /** A step the job takes only on the way (an automatic rollback), placed after `after`. */
+  addStep(name: string, label: string, after: string): void { this.steps.splice(this.steps.findIndex((x) => x.name === after) + 1, 0, { name, label, state: 'pending' }); this.emitState() }
   private step(name: string): StepInfo { const s = this.steps.find((x) => x.name === name); if (!s) throw new Error(`no step ${name}`); return s }
 
   async runStep<T>(name: string, fn: () => Promise<T>): Promise<T> {
@@ -520,9 +541,10 @@ class Job {
 // Installers: how staged binaries reach the system
 // ---------------------------------------------------------------------------
 
-interface InstallResult { backup_id?: string; restarted?: boolean; installed_version?: string; pre_rollback_backup?: string }
+/** `restart_failed`: the service was started again whatever the restart option said, and did not start (Windows). */
+export interface InstallResult { backup_id?: string; restarted?: boolean; installed_version?: string; pre_rollback_backup?: string; restart_failed?: string }
 
-interface Installer {
+export interface Installer {
   kind: string
   check(): Promise<{ available: boolean; error?: string; detail?: string; version?: number }>
   install(job: Job, stageDir: string, restart: boolean): Promise<InstallResult>
@@ -556,7 +578,7 @@ class HelperInstaller implements Installer {
 }
 
 /** Windows: no sudo; the backend itself must run elevated. Service via the SCM. */
-class WindowsInstaller implements Installer {
+export class WindowsInstaller implements Installer {
   kind = 'windows-inprocess'
   private binDir: string
   private backupsDir: string
@@ -588,11 +610,12 @@ class WindowsInstaller implements Installer {
   }
   private async stopService(job: Job) { const r = await run('sc.exe', ['stop', this.service], { timeout: 60_000 }); job.info(r.code === 0 ? `stopped service ${this.service}` : `service ${this.service} not stopped (${r.stdout.trim().split('\n').pop()})`); await new Promise((r) => setTimeout(r, 2000)) }
   private async startService(job: Job) { const r = await run('sc.exe', ['start', this.service], { timeout: 60_000 }); if (r.code !== 0) throw new Error(`sc start ${this.service} failed: ${r.stdout.trim()}`); job.info(`started service ${this.service}`) }
-  async install(job: Job, stageDir: string, restart: boolean) {
+  async install(job: Job, stageDir: string, restart: boolean): Promise<InstallResult> {
     const backup_id = await this.backup(job)
     await this.swap(job, stageDir) // stops the service: Windows locks running executables
     if (!restart) job.info('note: on Windows the service must be stopped to replace its binaries, so it is started again regardless of the restart option')
-    await this.startService(job)
+    // A service that does not start is reported with the backup, not thrown: the upgrade then rolls back to it.
+    try { await this.startService(job) } catch (e) { job.write('err', (e as Error).message); return { backup_id, restarted: false, restart_failed: (e as Error).message } }
     return { backup_id, restarted: true }
   }
   async rollback(job: Job, id: string) { const pre_rollback_backup = await this.backup(job); await this.swap(job, join(this.backupsDir, id)); await this.startService(job); return { pre_rollback_backup, restarted: true } }
@@ -614,6 +637,18 @@ async function readBackupsDir(dir: string, binaries: string[]): Promise<Backup[]
     }
     return out.sort((a, b) => b.createdAt - a.createdAt)
   } catch { return [] }
+}
+
+/**
+ * Whether an upgrade whose new daemon was not confirmed is rolled back by itself: only with a backup of the binaries
+ * it replaced, and only when a daemon ran before the upgrade. With none running before (stopped, or failing on a
+ * bug the new version may fix) the old binaries bring nothing back, and would replace the ones the operator asked
+ * for. Then a failed confirm (no answer within 120 s, or another version answering) is rolled back, and a failed
+ * restart only while no daemon answers: with the old one still running the node stays reachable, which is reported.
+ */
+export function autoRollback(o: { failed: 'restart' | 'confirm'; backupId?: string; daemonAnswers: boolean; ranBefore: boolean }): boolean {
+  if (!o.backupId) return false
+  return o.ranBefore && (o.failed === 'confirm' || !o.daemonAnswers)
 }
 
 // ---------------------------------------------------------------------------
@@ -945,13 +980,8 @@ export class UpgradeManager {
       job.defineSteps([['resolve', 'Resolve release'], ['download', 'Download artifact'], ['verify', 'Verify checksum'], ['extract', P.artifactKind === 'pkg' ? 'Stage package' : 'Extract and stage'], ['install', 'Install (privileged)'], ['restart', 'Restart service'], ['confirm', 'Confirm running version'], ['config', 'Update fips.yaml to the template']])
       const rel = await job.runStep('resolve', async () => {
         const r = job.ref === 'latest' ? await this.gh.latestRelease() : await this.gh.releaseByTag(job.ref.startsWith('v') ? job.ref : `v${job.ref}`)
-        const asset = this.pickAsset(r)
-        if (!asset && P.pfsense) throw new Error(P.pfsense.tag
-          ? `release ${r.tag_name} publishes no pfSense package for ${P.pfsense.abi} (fips-…-pfsense-${P.pfsense.tag}-${P.arch}.pkg); the FreeBSD package does not work on pfSense, so nothing is installed`
-          : `no pfSense package is known for ${P.pfsense.abi}; set FIPS_UI_PFSENSE_PRODUCT to the product tag in the package name (e.g. ce2.9-plus26) or install by hand`)
-        if (!asset) throw new Error(`release ${r.tag_name} publishes no artifact for ${P.os}/${P.arch} (${r.assets.map((a) => a.name).join(', ')})`)
-        const sums = r.assets.find((a) => a.name === P.checksumFile) ?? null
-        job.info(`release ${r.tag_name} (${r.published_at}) · ${asset.name} · ${(asset.size / 1e6).toFixed(1)} MB${sums ? '' : ` · no ${P.checksumFile} published`}`)
+        const { asset, sums } = releaseFiles(r, P)
+        job.info(`release ${r.tag_name} (${r.published_at}) · ${asset.name} · ${(asset.size / 1e6).toFixed(1)} MB · ${sums.name}`)
         toRef = r.tag_name
         return { r, asset, sums }
       })
@@ -960,7 +990,6 @@ export class UpgradeManager {
       await job.runStep('download', async () => { const n = await downloadTo(rel.asset.browser_download_url, artifact, job.signal); job.info(`downloaded ${(n / 1e6).toFixed(1)} MB → ${artifact}`); job.throwIfCancelled() })
       await job.runStep('verify', async () => {
         const actual = await sha256File(artifact)
-        if (!rel.sums) { job.info(`sha256 ${actual} (unverified: no checksum file in this release)`); return }
         const text = await (await fetch(rel.sums.browser_download_url, { signal: AbortSignal.timeout(15_000) })).text()
         const line = text.split('\n').find((l) => l.trim().endsWith(rel.asset.name))
         if (!line) throw new Error(`${P.checksumFile} has no entry for ${rel.asset.name}`)
@@ -1038,14 +1067,74 @@ export class UpgradeManager {
     }
 
     job.cancellable = false; job.emitState()
+    await this.installStaged(job, stageDir, toRef, srcDir)
+  }
+
+  /**
+   * Install what is staged, restart, confirm the new version (rolling back when it does not come back) and merge
+   * fips.yaml. The last part of an upgrade job, after staging.
+   */
+  async installStaged(job: Job, stageDir: string, toRef: string, srcDir?: string): Promise<void> {
     const before = await this.runningVersion()
     const r = await job.runStep('install', () => this.installer.install(job, stageDir, job.restart))
     job.result.backupId = r.backup_id; job.result.restarted = !!r.restarted
-    if (!job.restart && !job.result.restarted) { for (const s of ['restart', 'confirm', 'config']) job.skipStep(s, 'restart disabled by operator'); job.info('binaries installed; the running daemon keeps the old version until the service restarts'); return }
-    await job.runStep('restart', async () => { if (!job.result.restarted) throw new Error(await this.restartFailureMessage('binaries are installed', before)) })
-    const restartedAt = Date.now()
-    await job.runStep('confirm', () => this.awaitDaemonBack(job, before, job.result.stagedVersion))
+    // Nothing restarted, so nothing confirms the new version and nothing is rolled back by itself. (Windows starts
+    // the service again whatever the option says; a start that failed goes the way of a failed restart.)
+    if (!job.restart && !job.result.restarted && !r.restart_failed) { for (const s of ['restart', 'confirm', 'config']) job.skipStep(s, 'restart disabled by operator'); job.info('binaries installed; the running daemon keeps the old version until the service restarts'); return }
+    let restartedAt = 0
+    let failed: 'restart' | 'confirm' = 'restart'
+    try {
+      await job.runStep('restart', async () => { if (!job.result.restarted) throw new Error(await this.restartFailureMessage('binaries are installed', before, r.restart_failed)) })
+      restartedAt = Date.now(); failed = 'confirm'
+      await job.runStep('confirm', () => this.awaitDaemonBack(job, before, job.result.stagedVersion))
+    } catch (e) {
+      throw await this.rollBackUnconfirmed(job, e, failed, !!before)
+    }
     await this.updateConfig(job, before?.rev, toRef, srcDir, restartedAt)
+  }
+
+  /**
+   * The new version did not come back after the restart. A node off the mesh cannot be reached to roll it back
+   * from this page (or from a Node manager), so the backup this upgrade took is put back at once and the old
+   * daemon awaited, as config-apply does with fips.yaml. Returns the job's error, which says how both went.
+   */
+  private async rollBackUnconfirmed(job: Job, err: unknown, failed: 'restart' | 'confirm', ranBefore: boolean): Promise<Error> {
+    const error = err instanceof Error ? err : new Error(String(err))
+    const id = job.result.backupId
+    const now = failed === 'restart' ? await this.runningVersion() : null
+    if (!id || !autoRollback({ failed, backupId: id, daemonAnswers: !!now?.version, ranBefore })) return error
+    job.skipStep('config', 'the upgrade was rolled back')
+    job.result.runningVersion = undefined // what answered during the failed confirm, if anything; set again below
+    job.addStep('rollback', `Roll back to backup ${id}`, 'confirm')
+    // The version the backup holds is the one expected back (it can differ from what ran, with a restart pending).
+    // Its VERSION file is `fips --version`'s first line: rendered like the daemon's answer before they are compared.
+    const raw = (await this.installer.listBackups().catch(() => [])).find((b) => b.id === id)?.version
+    const parsed = raw ? parseVersionOutput(raw) : null
+    const expected = parsed ? fmtVersion(parsed) : undefined
+    job.info(`the new version did not come back (${error.message}); rolling back to backup ${id}${expected ? ` (${expected})` : ''}`)
+    try {
+      await job.runStep('rollback', async () => {
+        const before = await this.runningVersion()
+        const r = await this.installer.rollback(job, id)
+        const pre = r.pre_rollback_backup ?? r.backup_id
+        if (pre) job.info(`the binaries of the failed version are kept as backup ${pre}`)
+        if (!r.restarted) throw new Error(await this.restartFailureMessage('the backup is restored on disk', before))
+        await this.awaitDaemonBack(job, before, expected)
+      })
+      job.result.rolledBack = { backupId: id, ok: true }
+      job.emitState()
+      return new Error(`${error.message}; rolled back to backup ${id}, and ${job.result.runningVersion ?? 'the previous version'} runs again`)
+    } catch (e) {
+      const why = e instanceof Error ? e.message : String(e)
+      job.result.rolledBack = { backupId: id, ok: false, error: why }
+      job.emitState()
+      return new Error(`${error.message}; the automatic rollback to backup ${id} failed too (${why}). On the node: ${this.manualRollback(id)}`)
+    }
+  }
+
+  /** How to restore a backup from a shell on the node, for when this page cannot. */
+  private manualRollback(id: string): string {
+    return this.platform.usesHelper ? `sudo ${this.helperPath} rollback ${id}` : `copy the files of ${join(this.backupsDir, id)} into the fips directory and start the service`
   }
 
   /**
@@ -1172,12 +1261,12 @@ export class UpgradeManager {
   restartService(): Promise<string> { return this.installer.restart() }
 
   /** The helper reports restarted:false both when the unit is unknown and when the restart failed; say which state the daemon is really in. */
-  private async restartFailureMessage(done: string, before: { pid?: number } | null): Promise<string> {
+  private async restartFailureMessage(done: string, before: { pid?: number } | null, why = 'the installer could not restart the service (see the helper output above)'): Promise<string> {
     const v = await this.runningVersion()
     const state = !v?.version ? 'the daemon is not answering on the control socket, so the service is probably down'
       : before?.pid && v.pid !== before.pid ? `a daemon did come up afterwards (${fmtVersion(v)}, pid ${v.pid}), so the restart may have succeeded despite the helper's report; check the running version above`
       : `the previously running daemon (${fmtVersion(v)}, pid ${v.pid}) is still up`
-    return `the installer could not restart the service (see the helper output above); ${done} and ${state}`
+    return `${why}; ${done} and ${state}`
   }
 }
 
