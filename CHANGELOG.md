@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Exit node: **Run by**. `OPERATOR`, under Being found, is the npub of the
+  organization that runs the exit (fips-exit 0.11.0 on); saving it runs the
+  advert at once. It needs helper v19, which takes nothing but an npub for
+  it: run `sudo ./deploy/setup-local.sh`. Saving an npub is refused where
+  the installed script does not read the key.
+- Exit node: **Last advert**, for every role: what the advert's last run
+  did, from the file fips-exit 0.12.0 keeps
+  (`/var/lib/fips-exit/advert.json`, `FIPS_EXIT_ADVERT_STATE`). Whether it
+  went out and why not, what each relay said, the local network and, with
+  `OPERATOR`, the organization's newest list: whether it names this exit,
+  and per relay whether the relay has it. Where it does not name the exit,
+  the `fips-exit-pay operator` command that makes a list that does, for the
+  organization to sign.
+
 ## [0.20.0] - 2026-12-11
 
 ### Removed

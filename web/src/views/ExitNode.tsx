@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Plus, RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
-import { Card, Chip, ConfirmDialog, Empty, ErrorNote, KV, Skeleton, StatusChip, useToast } from '../components/ui';
-import { adminApi, withResult, EXIT_HELPER_VERSION, EXIT_MANAGE_HELPER_VERSION, EXIT_MDNS_HELPER_VERSION, helperInstallCommand, type ExitConfigResult, type ExitInstallResult, type ExitResult, type ExitSetting, type ExitState, type ExitUnit } from '../lib/admin';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Check, Copy, Plus, RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
+import { Card, Chip, ConfirmDialog, Copyable, copyText, Empty, ErrorNote, KV, Skeleton, StatusChip, useToast } from '../components/ui';
+import { adminApi, withResult, EXIT_HELPER_VERSION, EXIT_MANAGE_HELPER_VERSION, EXIT_MDNS_HELPER_VERSION, EXIT_OPERATOR_HELPER_VERSION, helperInstallCommand, type AdvertRun, type ExitConfigResult, type ExitInstallResult, type ExitResult, type ExitSetting, type ExitState, type ExitUnit } from '../lib/admin';
 import type { PubdomReleases as Releases } from '../lib/types';
 import { api, usePoll } from '../lib/api';
-import { fmtAgo } from '../lib/format';
+import { fmtAgo, fmtTime, shortKey } from '../lib/format';
 
 /**
  * The exit node (fips-exit): which mesh clients may send their internet traffic out through this node, its
@@ -139,12 +139,113 @@ export function ExitNode({ readOnly, nodeManagement }: { readOnly: boolean; node
       </div>
       <p className="text-xs text-ink-3 max-w-3xl">On a fips2go phone the npub to allow is shown under Overview → Internet route → This phone; the phone then adds this node's npub as its exit node. A change here applies at once, without restarting anything.</p>
 
+      <LastAdvert run={s.advertRun} error={s.advertRunError ?? null} operatorSet={admin ? s.config.values.OPERATOR ?? '' : null} />
+
       {admin && <Settings state={s} canEdit={manageOk} helperVersion={helper?.version ?? 0} installCommand={helperInstallCommand(helper?.serviceManager)} busy={busy} onService={svc} onSaved={() => st.refresh()} />}
 
       <ConfirmDialog open={!!confirm} onClose={() => setConfirm(null)} danger busy={busy} title="Remove this client?" confirmLabel="Remove"
         body={<p className="text-sm">{confirm?.name ? <><b>{confirm.name}</b> (<span className="mono text-xs">{confirm.address}</span>)</> : <span className="mono text-xs">{confirm?.address}</span>} is cut off at once: its open connections through this node stop.</p>}
         onConfirm={async () => { const c = confirm; if (c && (await run(() => adminApi.exitRemove(c.address), 'Client removed'))) setConfirm(null); }} />
     </div>
+  );
+}
+
+/** A word for the shell, as it is: in single quotes, a quote in it closed and escaped. */
+const shellWord = (s: string) => `'${s.replace(/'/g, "'\\''")}'`;
+
+/** What a relay said, as a chip where it is good news and as text where it is not. */
+function Said({ what, good }: { what: string; good: string[] }) {
+  return good.includes(what) ? <Chip tone="good" dot={false}>{what}</Chip> : <span className="text-xs text-warn break-words">{what}</span>;
+}
+
+/** The most exits an organization's list names (fips-exit's and fips-exit-pay's). */
+const LIST_MAX_EXITS = 100;
+
+/** A command shown whole, as it is to be run, with a button that copies it. */
+function Command({ text }: { text: string }) {
+  const [ok, setOk] = useState(false);
+  return (
+    <div className="flex items-start gap-2 rounded-lg bg-surface-2 p-2">
+      <pre className="mono text-xs whitespace-pre-wrap break-all grow min-w-0">{text}</pre>
+      <button className="text-ink-3 hover:text-ink shrink-0" aria-label="Copy" title="Copy" onClick={async () => { if (await copyText(text)) { setOk(true); setTimeout(() => setOk(false), 1200); } }}>
+        {ok ? <Check size={13} className="text-good" /> : <Copy size={13} />}
+      </button>
+    </div>
+  );
+}
+
+/**
+ * The advert's last run, as fips-exit keeps it (0.12.0 on): whether it went out, what each relay said, the local
+ * network, and with OPERATOR whether the organization's newest list names this exit. All of it is public, so every
+ * role sees it. Where the list the run found does not name the exit, the command the organization runs to make one
+ * that does: only from a list the run found, since --exits names every exit and the new list replaces the old.
+ */
+function LastAdvert({ run, error, operatorSet }: { run: AdvertRun | null; error: string | null; operatorSet: string | null }) {
+  const op = run?.operator ?? null;
+  const list = op?.list ?? null;
+  // The exit's npub is the advert's key, which need not be the node's (FIPS_KEY).
+  const self = run?.event?.npub ?? null;
+  const full = !!list && list.exits.length >= LIST_MAX_EXITS;
+  const make = (exits: string[]) => `fips-exit-pay operator ${op!.npub} --exits "${exits.join(' ')}"${list?.name ? ` --name ${shellWord(list.name)}` : ''}${list?.about ? ` --about ${shellWord(list.about)}` : ''} > list.json`;
+  const command = !op || !self || !op.answered || list?.namesThisExit || full ? null
+    : make(list ? [...list.exits.filter((e) => e !== self), self] : [self]);
+  // What OPERATOR says now, against what the run named (admins see the setting).
+  const changed = operatorSet !== null && op && operatorSet !== op.npub
+    ? (operatorSet ? <>OPERATOR has changed since this run: the next run names <span className="mono">{shortKey(operatorSet, 12, 6)}</span> instead.</> : 'OPERATOR has been emptied since this run: the next run names nobody.')
+    : null;
+  return (
+    <Card title="Last advert" hint="What the advert's last run did: on Nostr, on the local network, and who runs this exit.">
+      {error ? <ErrorNote>What the advert's last run did could not be read: {error}</ErrorNote>
+        : !run ? <Empty><div className="max-w-md text-xs">No run of the advert is kept here yet. fips-exit keeps what each one did from 0.12.0 on; its timer, under Settings, runs it two minutes after it starts and then every hour.</div></Empty> : (
+        <div className="grid gap-4">
+          <KV items={[
+            ['Last run', <span className="flex flex-wrap items-center gap-2">{fmtAgo(run.at * 1000)}{run.advertised ? <Chip tone="good" dot={false}>advertised</Chip> : <Chip tone="warn" dot={false}>not advertised</Chip>}</span>],
+            ...(run.why ? [['Why', <span className="text-xs text-warn break-words">{run.why}</span>] as [string, ReactNode]] : []),
+            ...(run.event ? [['Advert', <span className="text-xs">{run.event.access}, valid until {fmtTime(run.event.expires * 1000, true)} <span className="mono text-ink-3" title={run.event.id}>{shortKey(run.event.id, 8, 4)}</span></span>] as [string, ReactNode]] : []),
+            // No `lan` is ADVERT_MDNS off only where the run got as far as the advert; before that it says nothing.
+            ['Local network', run.lan !== null ? <Said what={run.lan} good={['announced']} /> : run.event ? <span className="text-ink-3">off</span> : <span className="text-ink-3">–</span>],
+          ]} />
+          {Object.keys(run.relays).length > 0 && (
+            <div className="overflow-x-auto"><table className="data"><thead><tr><th>Relay</th><th>The advert</th>{op && <th>The organization's list</th>}</tr></thead><tbody>
+              {Object.entries(run.relays).map(([relay, said]) => (
+                <tr key={relay}><td className="mono text-xs break-all">{relay}</td><td><Said what={said} good={['accepted']} /></td>{op && <td>{op.relays[relay] ? <Said what={op.relays[relay]} good={['has it', 'carried']} /> : <span className="text-ink-3">–</span>}</td>}</tr>
+              ))}
+            </tbody></table></div>
+          )}
+          <section className="grid gap-2">
+            <h3 className="text-sm font-medium">Run by</h3>
+            {!op ? (
+              <p className="text-xs text-ink-3">{operatorSet ? 'OPERATOR is set: the advert\'s next run names the organization and looks for its list.' : 'The advert names nobody as running this exit. An organization that wants to be known sets OPERATOR, under Settings, to its npub, and signs a list of its exits.'}</p>
+            ) : (
+              <>
+                {changed && <p className="text-xs text-warn">{changed}</p>}
+                <KV items={[
+                  ['Organization', <Copyable text={op.npub} mono={false} className="max-w-full" display={list?.name ? <span><b>{list.name}</b> <span className="mono text-xs text-ink-3">{shortKey(op.npub, 12, 6)}</span></span> : <span className="mono text-xs">{shortKey(op.npub, 12, 6)}</span>} />],
+                  ['Its list', list
+                    ? <span className="flex flex-wrap items-center gap-2">{list.namesThisExit ? <Chip tone="good" dot={false}>names this exit</Chip> : <Chip tone="warn" dot={false}>does not name this exit</Chip>}<span className="text-xs text-ink-3">of {fmtTime(list.listAt * 1000, true)}, {list.exits.length} exit{list.exits.length === 1 ? '' : 's'}</span></span>
+                    : <Chip tone="warn" dot={false}>{op.answered ? 'no relay has one' : 'no relay answered'}</Chip>],
+                  ...(list?.about ? [['About', <span className="text-xs">{list.about}</span>] as [string, ReactNode]] : []),
+                ]} />
+                <p className="text-xs text-ink-3">{list?.namesThisExit
+                  ? 'fips2go and fips-exit-pay show this exit as run by the organization. Each advert carries the list to the relays that lack it.'
+                  : !op.answered
+                    ? 'No relay this exit publishes to answered, so whether the organization has a list is not known; the next run asks again. Until a list names this exit, clients show it as run by nobody.'
+                    : full
+                      ? `Its list names ${LIST_MAX_EXITS} exits, as many as a list takes: one has to come off it before this exit can go on. Until then clients show this exit as run by nobody.`
+                      : 'Until its newest list names this exit, clients show it as run by nobody.'}</p>
+                {command && <div className="grid gap-1">
+                  {list
+                    ? <p className="text-xs text-ink-3">The organization makes a list that names it too, on any machine with fips-exit-pay. <code>--exits</code> names every exit on the list, the ones on it now and this one, since a new list replaces the old:</p>
+                    : <p className="text-xs text-ink-3">No relay this exit publishes to has a list of the organization's. If it has one elsewhere, <code className="break-all">fips-exit-pay operator {op.npub}</code> shows it first: <code>--exits</code> names every exit the new list is to name, and the new list replaces the old. For its first list, on any machine with fips-exit-pay:</p>}
+                  <Command text={command} />
+                  <p className="text-xs text-ink-3">then signs <code>list.json</code> as the organization, keeping its date, in any Nostr signer (nak, Amber, a bunker, an extension), and publishes it: <code>fips-exit-pay operator --publish signed.json</code>. The next advert carries it here.</p>
+                </div>}
+              </>
+            )}
+          </section>
+        </div>
+      )}
+    </Card>
   );
 }
 
@@ -270,24 +371,27 @@ function Settings({ state, canEdit, helperVersion, installCommand, busy, onServi
   if (!schema.data) return <Skeleton className="h-40 w-full" />;
   // An older helper refuses a new line for ADVERT_MDNS: only the default (no line) can be chosen until it is updated.
   const mdnsLocked = helperVersion < EXIT_MDNS_HELPER_VERSION;
+  // And one older than v19 refuses a line for OPERATOR: it can only be emptied.
+  const operatorLocked = helperVersion < EXIT_OPERATOR_HELPER_VERSION;
   // fips-exit reads ADVERT_MDNS in any case.
   const mdnsOn = value('ADVERT_MDNS').toLowerCase() === 'on';
   const field = (x: ExitSetting) => {
     const v = value(x.key), changed = dirty.includes(x.key);
-    const locked = x.key === 'ADVERT_MDNS' && mdnsLocked;
+    const locked = (x.key === 'ADVERT_MDNS' && mdnsLocked) || (x.key === 'OPERATOR' && operatorLocked);
+    const needs = x.key === 'OPERATOR' ? EXIT_OPERATOR_HELPER_VERSION : EXIT_MDNS_HELPER_VERSION;
     const input = x.choices
       ? <select className="input" value={v} disabled={!canEdit || saving} onChange={(e) => set(x.key, e.target.value)}>
           <option value="">{`default (${x.choices[0]})`}</option>
           {x.choices.map((c) => <option key={c} value={c} disabled={locked && c !== v}>{c}</option>)}
           {v && !x.choices.includes(v) && <option value={v} disabled>{`${v} (as the file has it)`}</option>}
         </select>
-      : <input className={`input ${/RELAYS|MINTS|CIDRS|UPSTREAMS|PACKAGES|SWEEP_TO|WAN|_IF/.test(x.key) ? 'mono text-xs' : ''}`} value={v} disabled={!canEdit || saving} placeholder={x.placeholder ?? ''} onChange={(e) => set(x.key, e.target.value)} spellCheck={false} autoComplete="off" />;
+      : <input className={`input ${/RELAYS|MINTS|CIDRS|UPSTREAMS|PACKAGES|SWEEP_TO|WAN|_IF|OPERATOR/.test(x.key) ? 'mono text-xs' : ''}`} value={v} disabled={!canEdit || saving || (locked && !v)} placeholder={x.placeholder ?? ''} onChange={(e) => { if (!locked || e.target.value === '') set(x.key, e.target.value); }} spellCheck={false} autoComplete="off" />;
     return (
       <label key={x.key} className="grid gap-1 content-start">
         <span className="text-xs text-ink-3 flex items-center gap-2">{x.label} <span className="mono">{x.key}</span>{changed && <Chip tone="accent" dot={false}>changed</Chip>}</span>
         {input}
         <span className="text-xs text-ink-3">{x.help}</span>
-        {locked && canEdit && <span className="text-xs text-ink-3">Choosing on or off needs helper v{EXIT_MDNS_HELPER_VERSION}: run <code>{installCommand}</code> on the node.</span>}
+        {locked && canEdit && <span className="text-xs text-ink-3">{x.key === 'OPERATOR' ? <>Naming the organization needs helper v{needs}; until then the field can only be emptied (Discard puts it back). Run <code>{installCommand}</code> on the node.</> : <>Choosing on or off needs helper v{needs}: run <code>{installCommand}</code> on the node.</>}</span>}
       </label>
     );
   };

@@ -31,6 +31,8 @@ export const EXIT_HELPER_VERSION = 14;
 export const EXIT_MANAGE_HELPER_VERSION = 15;
 /** Helper version that writes ADVERT_MDNS, the advert on the local network; an older one refuses the line. */
 export const EXIT_MDNS_HELPER_VERSION = 16;
+/** Helper version that writes OPERATOR, the organization that runs the exit; an older one refuses the line. */
+export const EXIT_OPERATOR_HELPER_VERSION = 19;
 // Above the helper's own worst case: four dnf steps of 5 minutes, the restart checks (4 minutes) and the rest.
 const SECURITY_SCAN_TIMEOUT = 30 * 60_000;
 // Worst case for config-apply: stop timeout (90 s) + health window (45 s), twice when it rolls back, plus margin.
@@ -498,6 +500,10 @@ export function createAdminHandler(opts: AdminOptions) {
           const h = await helperInfo();
           if ((h.version ?? 0) < EXIT_MDNS_HELPER_VERSION) throw new Conflict(`ADVERT_MDNS needs helper v${EXIT_MDNS_HELPER_VERSION} (installed: ${h.version ? `v${h.version}` : 'none'}); run sudo ./deploy/setup-local.sh`);
         }
+        if (changes.OPERATOR) {
+          const h = await helperInfo();
+          if ((h.version ?? 0) < EXIT_OPERATOR_HELPER_VERSION) throw new Conflict(`OPERATOR needs helper v${EXIT_OPERATOR_HELPER_VERSION} (installed: ${h.version ? `v${h.version}` : 'none'}); run sudo ./deploy/setup-local.sh`);
+        }
         // A restart of fips-exit (which requires fips) in the middle of a fips upgrade would fail and roll back.
         const busy = opts.busy();
         if (busy) throw new Conflict(busy);
@@ -513,9 +519,10 @@ export function createAdminHandler(opts: AdminOptions) {
         const changed = Object.keys(changes).filter((k) => (before[k] ?? '') !== (after[k] ?? ''));
         if (!changed.length && cur.base !== 'none') { sendJson(res, 200, { ok: true, changed: false, restarted: [] }); return true; }
         const restart = readersOf(changed);
-        // Where the advert is announced changed: the advert runs at once if its timer runs (helper v16; with an
-        // older one ADVERT_MDNS can only be removed, and that waits for the next run).
-        const advert = changed.includes('ADVERT_MDNS') && ((await helperInfo()).version ?? 0) >= EXIT_MDNS_HELPER_VERSION;
+        // Where the advert is announced, or whom it names as running the exit, changed: the advert runs at once if its
+        // timer runs. That is helper v16's --advert, which v19 (OPERATOR's) has too; with a helper older than v16 the
+        // two keys can only be removed, and that waits for the next run.
+        const advert = changed.some((k) => k === 'ADVERT_MDNS' || k === 'OPERATOR') && ((await helperInfo()).version ?? 0) >= EXIT_MDNS_HELPER_VERSION;
         // Up to two restarts of each unit (the change, and the rollback), each up to systemd's stop timeout.
         const result = await helperJson<Record<string, unknown>>(['exit-config-apply', '--base', base, ...(restart.length ? ['--restart', restart.join(',')] : []), ...(advert ? ['--advert'] : [])], next, 10 * 60_000);
         sendJson(res, result.ok ? 200 : 422, { ...result, keys: changed }); return true;

@@ -24,6 +24,7 @@ Everything is via environment variables.
 | `FIPS_HOSTS` | per OS | Hosts file ([hosts.md](hosts.md)). |
 | `FIPS_PUBDOM_SOCKET`, `FIPS_PUBDOM_SERVER_SOCKET` | `/run/fips-pubdom/control.sock`, `/run/fips-pubdom-server/control.sock` | The public-domains resolver's and server's control sockets ([public-domains.md](public-domains.md)). |
 | `FIPS_EXIT_SCRIPT`, `FIPS_EXIT_DAEMON`, `FIPS_EXIT_CLIENTS` | `/usr/local/sbin/fips-exit`, `/usr/local/sbin/fips-exitd`, `/etc/fips-exit/clients` | Where fips-exit is looked for, and its client list ([exit-node.md](exit-node.md)). |
+| `FIPS_EXIT_ADVERT_STATE` | `/var/lib/fips-exit/advert.json` | What the advert's last run did, as fips-exit (0.12.0 on) keeps it ([exit-node.md](exit-node.md#run-by)). |
 | `FIPS_UI_DROPIN_DIR` | `/etc/fips/fips.d` | The directory the fips firewall's nftables drop-ins are read from. |
 | `FIPS_UI_HOSTS_SYNC_FILE` | `~/.config/fips-ui/hosts-sync.json` | Settings for syncing names from another node. |
 | `FIPS_UI_HOSTS_FOLLOWERS_FILE` | `~/.config/fips-ui/hosts-followers.json` | On a master or distribution node: the nodes that sync from it. |

@@ -17,12 +17,20 @@ export const EXIT_HELPER_VERSION = 14;
 export const EXIT_MANAGE_HELPER_VERSION = 15;
 /** Helper version that writes ADVERT_MDNS (server/admin.ts). */
 export const EXIT_MDNS_HELPER_VERSION = 16;
+/** Helper version that writes OPERATOR (server/admin.ts). */
+export const EXIT_OPERATOR_HELPER_VERSION = 19;
+/** What the advert's last run did, as fips-exit keeps it (server/exit.ts AdvertRun). */
+export interface AdvertList { name: string; about: string; listAt: number; id: string; exits: string[]; namesThisExit: boolean }
+export interface AdvertRun {
+  at: number; advertised: boolean; why: string | null; event: { id: string; npub: string | null; createdAt: number; expires: number; access: string } | null;
+  relays: Record<string, string>; lan: string | null; operator: { npub: string; answered: boolean; list: AdvertList | null; relays: Record<string, string> } | null;
+}
 export interface ExitClient { address: string; inner: string; name: string; served: boolean }
 export interface ExitUnit { active: string; enabled: string }
 export interface ExitConfig { path: string; base: string; values: Record<string, string>; other: string[]; error?: string }
 export interface ExitState {
   installed: boolean; unit: ExitUnit | null; payd: ExitUnit | null; advert: ExitUnit | null; avahi: ExitUnit | null; announced: boolean; operatorLeft: boolean; version: string | null;
-  clients: ExitClient[]; clientsFile: string; config: ExitConfig; canInstall: boolean; error?: string;
+  clients: ExitClient[]; clientsFile: string; config: ExitConfig; canInstall: boolean; advertRun: AdvertRun | null; advertRunError?: string; error?: string;
 }
 /** One key of /etc/fips-exit/config as the page edits it (server/exit.ts EXIT_SETTINGS). */
 export interface ExitSetting { key: string; section: 'network' | 'access' | 'paid' | 'advert'; label: string; help: string; placeholder?: string; choices?: string[]; readers: Array<'exit' | 'payd'> }
