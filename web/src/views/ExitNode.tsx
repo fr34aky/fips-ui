@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Check, Copy, Plus, RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
 import { Card, Chip, ConfirmDialog, Copyable, copyText, Empty, ErrorNote, KV, Skeleton, StatusChip, useToast } from '../components/ui';
-import { adminApi, withResult, EXIT_HELPER_VERSION, EXIT_MANAGE_HELPER_VERSION, EXIT_MDNS_HELPER_VERSION, EXIT_OPERATOR_HELPER_VERSION, helperInstallCommand, type AdvertRun, type ExitConfigResult, type ExitInstallResult, type ExitResult, type ExitSetting, type ExitState, type ExitUnit } from '../lib/admin';
+import { adminApi, withResult, EXIT_HELPER_VERSION, EXIT_MANAGE_HELPER_VERSION, EXIT_MDNS_HELPER_VERSION, EXIT_OPERATOR_HELPER_VERSION, EXIT_REPORT_HELPER_VERSION, helperInstallCommand, type AdvertRun, type ExitConfigResult, type ExitInstallResult, type ExitResult, type ExitSetting, type ExitState, type ExitUnit } from '../lib/admin';
 import type { PubdomReleases as Releases } from '../lib/types';
 import { api, usePoll } from '../lib/api';
-import { fmtAgo, fmtTime, shortKey } from '../lib/format';
+import { fmtAgo, fmtBytes, fmtTime, shortKey } from '../lib/format';
+import { SellingAccess } from './ExitReport';
 
 /**
  * The exit node (fips-exit): which mesh clients may send their internet traffic out through this node, its
@@ -20,6 +21,12 @@ export function ExitNode({ readOnly, nodeManagement }: { readOnly: boolean; node
   const helper = status.data?.helper;
   const helperOk = !!helper?.available && (helper.version ?? 0) >= EXIT_HELPER_VERSION;
   const manageOk = !!helper?.managementCapable && (helper.version ?? 0) >= EXIT_MANAGE_HELPER_VERSION;
+  // What the exit does, as fips-exit's read commands say it (helper v20, fips-exit 0.12.0): admins only, as it runs
+  // as root and says what the exit sells and holds.
+  const reportOn = admin && !!st.data?.installed && !!helper?.managementCapable && (helper.version ?? 0) >= EXIT_REPORT_HELPER_VERSION;
+  const report = usePoll(() => (reportOn ? adminApi.exitReport() : Promise.resolve(null)), [reportOn], 30000);
+  const said = report.data?.reports.status;
+  const exitStatus = said?.ok ? said.value : null;
   const [who, setWho] = useState('');
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
@@ -77,6 +84,10 @@ export function ExitNode({ readOnly, nodeManagement }: { readOnly: boolean; node
     );
   }
   const active = s.unit?.active === 'active';
+  // Each client's count, by its address however it is written: fips-exitd says it in the canonical form, and the list
+  // may hold another (leading zeros, uncompressed).
+  const counted = exitStatus?.counting && exitStatus.counts ? new Map(exitStatus.counts.map((n) => [canonical(n.address), n])) : null;
+  const paid = admin && s.config.values.ACCESS === 'paid';
   const canChange = admin && helperOk;
   const nameOk = !name.trim() || /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/.test(name.trim());
   return (
@@ -93,6 +104,8 @@ export function ExitNode({ readOnly, nodeManagement }: { readOnly: boolean; node
             ['fips-exit', s.unit ? <StatusChip value={s.unit.active} /> : <Chip tone="neutral">not a systemd unit</Chip>],
             ['At boot', s.unit ? <span>{s.unit.enabled}</span> : '–'],
             ['Clients', <span>{s.clients.filter((c) => c.served).length}</span>],
+            ...(exitStatus?.tun ? [['Carried', <span title={`${exitStatus.tun.fromClients.packets} packets from clients, ${exitStatus.tun.toClients.packets} to them, since fips-exitd started`}>{fmtBytes(exitStatus.tun.fromClients.bytes)} from clients, {fmtBytes(exitStatus.tun.toClients.bytes)} to them</span>] as [string, ReactNode]] : []),
+            ...(reportOn && said && !said.ok ? [['Carried', <span className="text-xs text-warn">{said.error}</span>] as [string, ReactNode]] : []),
             ['Client list', <span className="mono text-xs">{s.clientsFile}</span>],
           ]} />
           {canChange && s.unit && (
@@ -114,12 +127,13 @@ export function ExitNode({ readOnly, nodeManagement }: { readOnly: boolean; node
 
         <Card title={`Clients (${s.clients.length})`} pad={false}>
           {!s.clients.length ? <Empty>No client is allowed yet.</Empty> : (
-            <div className="overflow-x-auto"><table className="data"><thead><tr><th>Name</th><th>Mesh address</th><th>Tunnel IPv4</th><th></th></tr></thead><tbody>
+            <div className="overflow-x-auto"><table className="data"><thead><tr><th>Name</th><th>Mesh address</th><th>Tunnel IPv4</th>{counted && <><th className="text-right">From it</th><th className="text-right">To it</th></>}<th></th></tr></thead><tbody>
               {s.clients.map((c) => (
                 <tr key={c.address}>
                   <td>{c.name || <span className="text-ink-3">–</span>}{!c.served && <Chip tone="warn" className="ml-2" title="An earlier client has the same tunnel address; the exit does not serve this one. Remove one of them.">not served</Chip>}</td>
                   <td className="mono text-xs">{c.address}</td>
                   <td className="mono text-xs">{c.inner}</td>
+                  {counted && (() => { const n = counted.get(canonical(c.address)); return <><td className="text-right mono text-xs">{n ? fmtBytes(n.fromClient) : '–'}</td><td className="text-right mono text-xs">{n ? fmtBytes(n.toClient) : '–'}</td></>; })()}
                   <td className="text-right">{canChange && <button className="btn ghost icon sm" disabled={busy} title={`Remove ${c.name || c.address}`} onClick={() => setConfirm({ address: c.address, name: c.name })}><Trash2 size={14} /></button>}</td>
                 </tr>
               ))}
@@ -137,7 +151,10 @@ export function ExitNode({ readOnly, nodeManagement }: { readOnly: boolean; node
           )}
         </Card>
       </div>
-      <p className="text-xs text-ink-3 max-w-3xl">On a fips2go phone the npub to allow is shown under Overview → Internet route → This phone; the phone then adds this node's npub as its exit node. A change here applies at once, without restarting anything.</p>
+      <p className="text-xs text-ink-3 max-w-3xl">On a fips2go phone the npub to allow is shown under Overview → Internet route → This phone; the phone then adds this node's npub as its exit node. A change here applies at once, without restarting anything.{exitStatus?.countsWanted && !exitStatus.counting && ' CLIENT_COUNTS is on, but fips-exitd started without it: restart fips-exit to count what each client moves.'}</p>
+
+      {paid && <SellingAccess result={report.data} error={report.error} note={!status.data ? undefined : !helper?.managementCapable ? <ErrorNote>Reading what the exit sells needs the privileged helper: {helper?.error ?? 'it is not available'}.</ErrorNote>
+        : (helper.version ?? 0) < EXIT_REPORT_HELPER_VERSION ? <ErrorNote>Reading what the exit sells needs helper v{EXIT_REPORT_HELPER_VERSION} (installed: {helper.version ? `v${helper.version}` : 'none'}). Run <code>{helperInstallCommand(helper.serviceManager)}</code> on the node.</ErrorNote> : undefined} />}
 
       <LastAdvert run={s.advertRun} error={s.advertRunError ?? null} operatorSet={admin ? s.config.values.OPERATOR ?? '' : null} />
 
@@ -248,6 +265,9 @@ function LastAdvert({ run, error, operatorSet }: { run: AdvertRun | null; error:
     </Card>
   );
 }
+
+/** An IPv6 address in its canonical form, as the URL parser writes it; anything else as it is. */
+const canonical = (address: string) => { try { return new URL(`http://[${address}]/`).hostname.slice(1, -1); } catch { return address; } };
 
 const cmpVersion = (a: string, b: string) => { const x = a.split(/[.-]/), y = b.split(/[.-]/); for (let i = 0; i < 3; i++) { const d = (Number(x[i]) || 0) - (Number(y[i]) || 0); if (d) return d; } return 0; };
 

@@ -92,6 +92,11 @@
 #   is v16's verbs again, numbered past 17 so that an installed v17 counts as older and 17 keeps one meaning)
 #                                  (v19) exit-config-apply also takes OPERATOR, the npub of the organization that
 #                                     runs the exit (fips-exit 0.11.0 on), and nothing but an npub for it
+#   exit-report <status|accounts|wallet|orders|packages>...
+#                                  -> (v20) what fips-exit's read commands show, as their --json says it (fips-exit
+#                                     0.12.0 on), each name at most once: {"ok":true,"reports":{"<name>":{"ok":true,
+#                                     "value":<its JSON>} or {"ok":false,"error":"<why>"}}}. Changes nothing; each
+#                                     command may take 30 seconds (the payment service answers within 10)
 #
 # Environment overrides (also honoured under sudo only if the sudoers rule
 # passes them; the defaults are chosen per OS):
@@ -103,7 +108,7 @@
 set -euo pipefail
 umask 022
 
-HELPER_VERSION=19
+HELPER_VERSION=20
 OS=$(uname -s)
 BINARIES=(fips fipsctl fipstop fips-gateway)
 
@@ -1223,6 +1228,32 @@ if bad:
     print('\n'.join(bad[:20])); sys.exit(3)
 PY
 
+# exit-report: fips-exit's read commands, each with --json, as root; every answer is checked to be JSON, and one
+# that fails says why (fips-exit says it on standard error) without keeping the others from being said.
+read -r -d '' EXIT_REPORT_PY <<'PY' || true
+import json, subprocess, sys
+script, names = sys.argv[1], sys.argv[2:]
+reports = {}
+for name in names:
+    try:
+        r = subprocess.run([script, name, "--json"], stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+    except subprocess.TimeoutExpired:
+        reports[name] = {"ok": False, "error": f"fips-exit {name} --json took more than 30 seconds"}
+        continue
+    except OSError as error:
+        reports[name] = {"ok": False, "error": f"fips-exit {name} --json: {error.strerror or error}"}
+        continue
+    if r.returncode != 0:
+        said = [line.strip() for line in r.stderr.decode("utf-8", "replace").splitlines() if line.strip()]
+        why = said[-1].removeprefix("fips-exit: ") if said else f"fips-exit {name} --json exited with {r.returncode}"
+        reports[name] = {"ok": False, "error": why[:300]}
+        continue
+    try:
+        reports[name] = {"ok": True, "value": json.loads(r.stdout.decode("utf-8"))}
+    except ValueError:
+        reports[name] = {"ok": False, "error": f"fips-exit {name} --json did not answer with JSON"}
+print(json.dumps({"ok": True, "reports": reports}, separators=(",", ":")))
+PY
 
 # A drop-in is included inside the `inbound` chain, so it may only hold rule statements: no include/define
 # (which could read other files), no table or chain commands, no `;`, and braces balanced on every line
@@ -1931,6 +1962,22 @@ case "$cmd" in
       out=$("$script" remove "$addr" 2>&1) || die "${out:-fips-exit remove failed}"
     fi
     printf '{"ok":true,"detail":%s}\n' "$(json_escape "$out")"
+    ;;
+
+  exit-report)
+    # Reads only: no lock, so a report is not kept waiting by an update or a restart that takes minutes.
+    shift
+    (( $# >= 1 && $# <= 5 )) || die "exit-report takes one to five of status, accounts, wallet, orders, packages"
+    seen=" "
+    for what in "$@"; do
+      [[ "$what" =~ ^(status|accounts|wallet|orders|packages)$ ]] || die "not a report fips-exit gives: $what"
+      [[ "$seen" != *" $what "* ]] || die "$what is named twice"
+      seen+="$what "
+    done
+    script=${FIPS_EXIT_SCRIPT:-/usr/local/sbin/fips-exit}
+    [[ -x "$script" ]] || die "fips-exit is not installed here ($script)"
+    command -v python3 >/dev/null 2>&1 || die "python3 is needed (fips-exit needs it too)"
+    python3 -I -c "$EXIT_REPORT_PY" "$script" "$@"
     ;;
 
   exit-install|exit-update)

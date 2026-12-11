@@ -19,6 +19,24 @@ export const EXIT_MANAGE_HELPER_VERSION = 15;
 export const EXIT_MDNS_HELPER_VERSION = 16;
 /** Helper version that writes OPERATOR (server/admin.ts). */
 export const EXIT_OPERATOR_HELPER_VERSION = 19;
+/** Helper version with exit-report, what fips-exit's read commands say (server/admin.ts). */
+export const EXIT_REPORT_HELPER_VERSION = 20;
+/** What fips-exit's read commands say (server/exit.ts ExitReport), each whole or with why not. */
+export type Reported<T> = { ok: true; value: T } | { ok: false; error: string };
+export interface ExitTraffic { packets: number; bytes: number }
+export interface ExitStatusReport {
+  daemon: boolean; table: boolean; tun: { device: string; fromClients: ExitTraffic; toClients: ExitTraffic } | null;
+  clients: number; countsWanted: boolean; counting: boolean; counts: { address: string; name: string | null; fromClient: number; toClient: number }[] | null;
+  access: string; paid: { accounts: number | null; port: number | null; answering: boolean; page: string | null; why: string | null } | null;
+}
+export interface ExitMint { url: string; state: string; holds: number; underWay: number; sold: number; paidOut: number; invoices: boolean | null; chain: boolean | null; full: boolean }
+export interface ExitWalletReport { mints: ExitMint[]; cap: number | null; sweepTo: string | null; sweepAbove: number | null }
+export interface ExitOrder { order: string; state: string; created: number; buyer: string; offer: string; sat: number; paidSat: number; feeSat: number; package: string | null; mint: string; method: string }
+export interface ExitPackage { package: string; standing: string; granted: number; usedIn: number; usedOut: number; until: number | null; members: string[]; label: string }
+export interface ExitReportResult {
+  paid: boolean; at: number;
+  reports: { status?: Reported<ExitStatusReport>; wallet?: Reported<ExitWalletReport>; orders?: Reported<{ orders: ExitOrder[] }>; packages?: Reported<{ packages: ExitPackage[] }> };
+}
 /** What the advert's last run did, as fips-exit keeps it (server/exit.ts AdvertRun). */
 export interface AdvertList { name: string; about: string; listAt: number; id: string; exits: string[]; namesThisExit: boolean }
 export interface AdvertRun {
@@ -59,6 +77,7 @@ export const adminApi = {
   apply: (yaml: string, restart: boolean, base: string) => api.post<ApplyResult>('/api/admin/config', { yaml, restart, base }),
   restore: (id: string) => api.post<ApplyResult>('/api/admin/config/restore', { id }),
   firewall: () => api.get<FirewallState>('/api/admin/firewall'),
+  exitReport: () => api.get<ExitReportResult>('/api/admin/exit/report'),
   saveRules: (rules: FirewallRule[]) => api.post<DropinResult>('/api/admin/firewall/rules', { rules }),
   saveDropin: (name: string, content: string) => api.post<DropinResult>('/api/admin/firewall/dropin', { name, content }),
   deleteDropin: (name: string) => api.post<DropinResult>('/api/admin/firewall/dropin/delete', { name }),
