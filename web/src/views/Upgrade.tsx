@@ -7,8 +7,9 @@ import { api, getApiBase, usePoll } from '../lib/api';
 import { hashFor } from '../lib/route';
 import { DAEMON_INSTALL_HELPER, PEER_SPEC_RE, TEST_PEER } from '../lib/fipsInstall';
 import { UiUpdateCard } from '../components/UiUpdateCard';
-import { Copyable, Modal } from '../components/ui';
+import { Copyable, Modal, RemoteLink } from '../components/ui';
 import { fmtAgo, fmtBytes, fmtDuration, fmtTime } from '../lib/format';
+import { GITHUB } from '../lib/links';
 import { upgradeApi, useUpgradeJob, type ConfigMergeResult, type Backup, type JobSummary, type StepInfo, type UpgradeSource, type UpgradeStatus } from '../lib/upgrade';
 
 // ---------------------------------------------------------------------------
@@ -174,7 +175,7 @@ export function Upgrade() {
                 {dryRun ? <p className="chip accent w-fit">Dry run: nothing will be installed.</p> : (
                   <ul className="list-disc pl-5 text-ink-2 grid gap-1">
                     <li>Current binaries are backed up and can be restored from this page.</li>
-                    {restart ? <li>The daemon restarts: peers drop briefly and the spanning tree re-announces.</li> : <li>The service is <b>not</b> restarted; the old version keeps running until you restart it.</li>}
+                    {restart ? <li>The daemon restarts: peers drop briefly and the spanning tree re-announces. If the new version does not answer within two minutes where the old one ran, the backup is put back and the service restarted again.</li> : <li>The service is <b>not</b> restarted; the old version keeps running until you restart it, and nothing is rolled back by itself.</li>}
                   </ul>
                 )}
               </>
@@ -234,7 +235,7 @@ function ReleaseCard({ st, disabled, onInstall }: { st: UpgradeStatus | null; di
         <>
           <div>
             <div className="text-2xl font-semibold tracking-tight flex items-center gap-2">{rel.tag}{rel.prerelease && <span className="chip warn">pre-release</span>}</div>
-            <div className="text-xs text-ink-2 mt-1">Published {fmtAgo(Date.parse(rel.publishedAt))} · {rel.asset ? <>{rel.asset.name} · {fmtBytes(rel.asset.size)}</> : <span className="text-serious">{st.platform.pfsense ? `no pfSense package for ${st.platform.pfsense.abi} in this release` : `no artifact for ${st.platform.os}/${st.platform.arch}`}</span>} · {rel.checksums ? 'checksum published' : 'no checksum file'} · <a href={rel.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:text-ink">release page <ExternalLink size={11} /></a></div>
+            <div className="text-xs text-ink-2 mt-1">Published {fmtAgo(Date.parse(rel.publishedAt))} · {rel.asset ? <>{rel.asset.name} · {fmtBytes(rel.asset.size)}</> : <span className="text-serious">{st.platform.pfsense ? `no pfSense package for ${st.platform.pfsense.abi} in this release` : `no artifact for ${st.platform.os}/${st.platform.arch}`}</span>} · {rel.checksums ? 'checksum published' : 'no checksum file'} · <RemoteLink href={rel.url} hosts={GITHUB} className="inline-flex items-center gap-1 hover:text-ink">release page <ExternalLink size={11} /></RemoteLink></div>
           </div>
           {rel.notes && (
             <div>
@@ -243,7 +244,7 @@ function ReleaseCard({ st, disabled, onInstall }: { st: UpgradeStatus | null; di
             </div>
           )}
           <div className="flex flex-wrap items-center gap-2 mt-auto pt-1">
-            <button className="btn primary" disabled={disabled || !rel.asset} onClick={() => onInstall(undefined, `Install ${rel.tag}`)}><Download size={15} /> Install {rel.tag}</button>
+            <button className="btn primary" disabled={disabled || !rel.asset || !rel.checksums} title={rel.asset && !rel.checksums ? `${rel.tag} publishes no checksum file, so its artifact cannot be verified; it is not installed from here` : undefined} onClick={() => onInstall(undefined, `Install ${rel.tag}`)}><Download size={15} /> Install {rel.tag}</button>
             <div className="flex items-center gap-1 ml-auto">
               <input className="input h-[34px] w-32 text-xs mono" placeholder="other tag, e.g. v0.5.0" value={custom} onChange={(e) => setCustom(e.target.value)} />
               <button className="btn" disabled={disabled || !custom.trim()} onClick={() => onInstall(custom.trim(), `Install ${custom.trim()}`)}>Install</button>
@@ -274,14 +275,14 @@ function MasterCard({ st, disabled, toolchainOk, missing, onInstall }: { st: Upg
           <div>
             <div className="text-2xl font-semibold tracking-tight mono">{m.sha.slice(0, 10)}</div>
             <div className="text-xs text-ink-2 mt-1 truncate" title={m.subject}>{m.subject}</div>
-            <div className="text-xs text-ink-3 mt-0.5">Committed {fmtAgo(Date.parse(m.date))}{m.ahead ? <> · <b className="text-ink-2">{m.ahead.ahead_by}</b> commit{m.ahead.ahead_by === 1 ? '' : 's'} ahead of installed</> : null} · <a href={m.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:text-ink">view <ExternalLink size={11} /></a></div>
+            <div className="text-xs text-ink-3 mt-0.5">Committed {fmtAgo(Date.parse(m.date))}{m.ahead ? <> · <b className="text-ink-2">{m.ahead.ahead_by}</b> commit{m.ahead.ahead_by === 1 ? '' : 's'} ahead of installed</> : null} · <RemoteLink href={m.url} hosts={GITHUB} className="inline-flex items-center gap-1 hover:text-ink">view <ExternalLink size={11} /></RemoteLink></div>
           </div>
           {m.ahead && m.ahead.commits.length > 0 && (
             <div>
               <button className="btn ghost sm -ml-2" onClick={() => setShowCommits((v) => !v)}>{showCommits ? <ChevronDown size={14} /> : <ChevronRight size={14} />} What changed</button>
               {showCommits && (
                 <ul className="mt-1 max-h-56 overflow-auto rounded-lg bg-surface-2 p-2 text-xs grid gap-1">
-                  {m.ahead.commits.map((c) => <li key={c.sha} className="flex gap-2 items-start"><GitCommitHorizontal size={13} className="mt-0.5 flex-none text-ink-3" /><a href={c.url} target="_blank" rel="noreferrer" className="mono text-ink-3 hover:text-ink flex-none">{c.sha.slice(0, 8)}</a><span className="text-ink-2 truncate" title={c.subject}>{c.subject}</span></li>)}
+                  {m.ahead.commits.map((c) => <li key={c.sha} className="flex gap-2 items-start"><GitCommitHorizontal size={13} className="mt-0.5 flex-none text-ink-3" /><RemoteLink href={c.url} hosts={GITHUB} className="mono text-ink-3 hover:text-ink flex-none">{c.sha.slice(0, 8)}</RemoteLink><span className="text-ink-2 truncate" title={c.subject}>{c.subject}</span></li>)}
                 </ul>
               )}
             </div>
@@ -401,6 +402,7 @@ function JobPanel({ job, log, onCancel, onDismiss }: { job: JobSummary; log: { s
               {job.result.stagedVersion && <div>staged: <span className="mono">{job.result.stagedVersion}</span></div>}
               {job.result.runningVersion && <div>running: <span className="mono">{job.result.runningVersion}</span></div>}
               {job.result.backupId && <div>backup: <span className="mono">{job.result.backupId}</span></div>}
+              {job.result.rolledBack && <div className={job.result.rolledBack.ok ? 'text-warn' : 'text-crit'}>{job.result.rolledBack.ok ? 'rolled back by itself: the previous version runs again' : 'the automatic rollback failed too'}</div>}
             </li>
           )}
           {job.result?.config && <li className="mt-2 px-2"><ConfigOutcome c={job.result.config} /></li>}

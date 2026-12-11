@@ -9,7 +9,7 @@ export type StepState = 'pending' | 'running' | 'done' | 'failed' | 'skipped';
 export interface StepInfo { name: string; label: string; state: StepState; startedAt?: number; endedAt?: number; detail?: string }
 export interface JobLogLine { seq: number; t: number; stream: 'out' | 'err' | 'sys'; line: string }
 export interface ConfigMergeResult { status: 'unchanged' | 'current' | 'applied' | 'proposed' | 'failed' | 'skipped'; detail: string; fromRev?: string; toRef?: string; templateDiff?: string; configDiff?: string; deprecations?: string[] }
-export interface JobResult { stagedVersion?: string; backupId?: string; restarted?: boolean; runningVersion?: string; stageDir?: string; artifact?: string; config?: ConfigMergeResult }
+export interface JobResult { stagedVersion?: string; backupId?: string; restarted?: boolean; runningVersion?: string; stageDir?: string; artifact?: string; config?: ConfigMergeResult; rolledBack?: { backupId: string; ok: boolean; error?: string } }
 export type JobKind = 'upgrade' | 'rollback' | 'toolchain' | 'helper' | 'install';
 export interface JobSummary {
   id: string; kind: JobKind; source: UpgradeSource; ref: string; restart: boolean; dryRun: boolean;

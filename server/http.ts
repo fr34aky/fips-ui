@@ -36,6 +36,17 @@ export function readJsonBody(req: IncomingMessage, limit = 64 * 1024): Promise<R
   });
 }
 
+/**
+ * Headers on every response, the frontend's pages included: never content-sniffed, and never shown in a frame of
+ * another site (clickjacking).
+ */
+export const BASE_HEADERS: Readonly<Record<string, string>> = { 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'content-security-policy': "frame-ancestors 'none'" };
+/**
+ * Headers on every /api/ response, a managed node's forwarded through the Node manager too: an answer opened as a
+ * page in the browser runs nothing, loads nothing and has no origin of its own (sandbox).
+ */
+export const API_HEADERS: Readonly<Record<string, string>> = { ...BASE_HEADERS, 'content-security-policy': "default-src 'none'; frame-ancestors 'none'; sandbox" };
+
 /** Write a JSON response. With `close`, the connection is closed after it (required after a 413). */
 export function sendJson(res: ServerResponse, status: number, body: unknown, close = false): void {
   const text = JSON.stringify(body);
