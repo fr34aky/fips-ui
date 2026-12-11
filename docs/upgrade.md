@@ -14,13 +14,18 @@ control socket to answer and confirms the running version matches what was stage
 
 ### When the new version does not come back
 
-If the new daemon does not answer on the control socket within 120 seconds, or another version answers, the
-job rolls back by itself: the helper's `rollback` puts back the backup this upgrade took (first keeping the
-new binaries as a backup of their own), restarts the service, and the job waits again, up to 120 seconds, for
-the previous version to answer. A restart the helper reports as failed is rolled back the same way when the
-daemon ran before the upgrade and none answers afterwards; with the old daemon still running, or none running
-before, it is only reported. A node that drops off the mesh after an upgrade could not be reached to roll it
-back otherwise, from its own page or from a Node manager.
+If the daemon ran before the upgrade and the new one does not answer on the control socket within 120
+seconds, or another version answers, the job rolls back by itself: the helper's `rollback` puts back the
+backup this upgrade took (first keeping the new binaries as a backup of their own), restarts the service, and
+the job waits again, up to 120 seconds, for the previous version to answer. A restart the helper reports as
+failed is rolled back the same way when none answers afterwards; with the old daemon still running it is only
+reported. On Windows, where the service is started again whatever the restart option says, a service that does
+not start is rolled back the same way. A node that drops off the mesh after an upgrade could not be reached to
+roll it back otherwise, from its own page or from a Node manager.
+
+With no daemon running before the upgrade (stopped, or failing on a bug the new version may fix), nothing is
+rolled back: the old binaries would bring nothing back and would replace the ones you asked for. The job
+fails and says why.
 
 The job ends as failed either way, and says how the rollback went: its step, **Roll back to backup …**, its
 error, and `result.rolledBack` (`{backupId, ok, error?}`) in the API. When the rollback fails too, the job's

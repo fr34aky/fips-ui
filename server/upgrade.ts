@@ -541,7 +541,8 @@ export class Job {
 // Installers: how staged binaries reach the system
 // ---------------------------------------------------------------------------
 
-export interface InstallResult { backup_id?: string; restarted?: boolean; installed_version?: string; pre_rollback_backup?: string }
+/** `restart_failed`: the service was started again whatever the restart option said, and did not start (Windows). */
+export interface InstallResult { backup_id?: string; restarted?: boolean; installed_version?: string; pre_rollback_backup?: string; restart_failed?: string }
 
 export interface Installer {
   kind: string
@@ -577,7 +578,7 @@ class HelperInstaller implements Installer {
 }
 
 /** Windows: no sudo; the backend itself must run elevated. Service via the SCM. */
-class WindowsInstaller implements Installer {
+export class WindowsInstaller implements Installer {
   kind = 'windows-inprocess'
   private binDir: string
   private backupsDir: string
@@ -609,11 +610,12 @@ class WindowsInstaller implements Installer {
   }
   private async stopService(job: Job) { const r = await run('sc.exe', ['stop', this.service], { timeout: 60_000 }); job.info(r.code === 0 ? `stopped service ${this.service}` : `service ${this.service} not stopped (${r.stdout.trim().split('\n').pop()})`); await new Promise((r) => setTimeout(r, 2000)) }
   private async startService(job: Job) { const r = await run('sc.exe', ['start', this.service], { timeout: 60_000 }); if (r.code !== 0) throw new Error(`sc start ${this.service} failed: ${r.stdout.trim()}`); job.info(`started service ${this.service}`) }
-  async install(job: Job, stageDir: string, restart: boolean) {
+  async install(job: Job, stageDir: string, restart: boolean): Promise<InstallResult> {
     const backup_id = await this.backup(job)
     await this.swap(job, stageDir) // stops the service: Windows locks running executables
     if (!restart) job.info('note: on Windows the service must be stopped to replace its binaries, so it is started again regardless of the restart option')
-    await this.startService(job)
+    // A service that does not start is reported with the backup, not thrown: the upgrade then rolls back to it.
+    try { await this.startService(job) } catch (e) { job.write('err', (e as Error).message); return { backup_id, restarted: false, restart_failed: (e as Error).message } }
     return { backup_id, restarted: true }
   }
   async rollback(job: Job, id: string) { const pre_rollback_backup = await this.backup(job); await this.swap(job, join(this.backupsDir, id)); await this.startService(job); return { pre_rollback_backup, restarted: true } }
@@ -638,14 +640,15 @@ async function readBackupsDir(dir: string, binaries: string[]): Promise<Backup[]
 }
 
 /**
- * Whether an upgrade whose new daemon was not confirmed is rolled back by itself. Only with a backup of the binaries
- * it replaced. A failed confirm (no answer within 120 s, or another version answering) always is; a failed restart
- * only when a daemon ran before the upgrade and none answers now: with the old one still running the node stays
- * reachable, and with none running before there is nothing to bring back; both are only reported.
+ * Whether an upgrade whose new daemon was not confirmed is rolled back by itself: only with a backup of the binaries
+ * it replaced, and only when a daemon ran before the upgrade. With none running before (stopped, or failing on a
+ * bug the new version may fix) the old binaries bring nothing back, and would replace the ones the operator asked
+ * for. Then a failed confirm (no answer within 120 s, or another version answering) is rolled back, and a failed
+ * restart only while no daemon answers: with the old one still running the node stays reachable, which is reported.
  */
 export function autoRollback(o: { failed: 'restart' | 'confirm'; backupId?: string; daemonAnswers: boolean; ranBefore: boolean }): boolean {
   if (!o.backupId) return false
-  return o.failed === 'confirm' || (o.ranBefore && !o.daemonAnswers)
+  return o.ranBefore && (o.failed === 'confirm' || !o.daemonAnswers)
 }
 
 // ---------------------------------------------------------------------------
@@ -1064,15 +1067,24 @@ export class UpgradeManager {
     }
 
     job.cancellable = false; job.emitState()
+    await this.installStaged(job, stageDir, toRef, srcDir)
+  }
+
+  /**
+   * Install what is staged, restart, confirm the new version (rolling back when it does not come back) and merge
+   * fips.yaml. The last part of an upgrade job, after staging.
+   */
+  async installStaged(job: Job, stageDir: string, toRef: string, srcDir?: string): Promise<void> {
     const before = await this.runningVersion()
     const r = await job.runStep('install', () => this.installer.install(job, stageDir, job.restart))
     job.result.backupId = r.backup_id; job.result.restarted = !!r.restarted
-    // Nothing restarted, so nothing confirms the new version and nothing is rolled back by itself.
-    if (!job.restart && !job.result.restarted) { for (const s of ['restart', 'confirm', 'config']) job.skipStep(s, 'restart disabled by operator'); job.info('binaries installed; the running daemon keeps the old version until the service restarts'); return }
+    // Nothing restarted, so nothing confirms the new version and nothing is rolled back by itself. (Windows starts
+    // the service again whatever the option says; a start that failed goes the way of a failed restart.)
+    if (!job.restart && !job.result.restarted && !r.restart_failed) { for (const s of ['restart', 'confirm', 'config']) job.skipStep(s, 'restart disabled by operator'); job.info('binaries installed; the running daemon keeps the old version until the service restarts'); return }
     let restartedAt = 0
     let failed: 'restart' | 'confirm' = 'restart'
     try {
-      await job.runStep('restart', async () => { if (!job.result.restarted) throw new Error(await this.restartFailureMessage('binaries are installed', before)) })
+      await job.runStep('restart', async () => { if (!job.result.restarted) throw new Error(await this.restartFailureMessage('binaries are installed', before, r.restart_failed)) })
       restartedAt = Date.now(); failed = 'confirm'
       await job.runStep('confirm', () => this.awaitDaemonBack(job, before, job.result.stagedVersion))
     } catch (e) {
@@ -1095,7 +1107,10 @@ export class UpgradeManager {
     job.result.runningVersion = undefined // what answered during the failed confirm, if anything; set again below
     job.addStep('rollback', `Roll back to backup ${id}`, 'confirm')
     // The version the backup holds is the one expected back (it can differ from what ran, with a restart pending).
-    const expected = (await this.installer.listBackups().catch(() => [])).find((b) => b.id === id)?.version || undefined
+    // Its VERSION file is `fips --version`'s first line: rendered like the daemon's answer before they are compared.
+    const raw = (await this.installer.listBackups().catch(() => [])).find((b) => b.id === id)?.version
+    const parsed = raw ? parseVersionOutput(raw) : null
+    const expected = parsed ? fmtVersion(parsed) : undefined
     job.info(`the new version did not come back (${error.message}); rolling back to backup ${id}${expected ? ` (${expected})` : ''}`)
     try {
       await job.runStep('rollback', async () => {
@@ -1246,12 +1261,12 @@ export class UpgradeManager {
   restartService(): Promise<string> { return this.installer.restart() }
 
   /** The helper reports restarted:false both when the unit is unknown and when the restart failed; say which state the daemon is really in. */
-  private async restartFailureMessage(done: string, before: { pid?: number } | null): Promise<string> {
+  private async restartFailureMessage(done: string, before: { pid?: number } | null, why = 'the installer could not restart the service (see the helper output above)'): Promise<string> {
     const v = await this.runningVersion()
     const state = !v?.version ? 'the daemon is not answering on the control socket, so the service is probably down'
       : before?.pid && v.pid !== before.pid ? `a daemon did come up afterwards (${fmtVersion(v)}, pid ${v.pid}), so the restart may have succeeded despite the helper's report; check the running version above`
       : `the previously running daemon (${fmtVersion(v)}, pid ${v.pid}) is still up`
-    return `the installer could not restart the service (see the helper output above); ${done} and ${state}`
+    return `${why}; ${done} and ${state}`
   }
 }
 

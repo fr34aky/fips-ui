@@ -26,15 +26,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Upgrade: a new fips that does not come back after the restart is rolled
-  back by itself. When the daemon does not answer within 120 seconds, or
-  another version answers, the job puts back the backup it took, restarts
-  the service and waits for the previous version to answer; a restart that
-  fails, where the daemon ran before and none answers afterwards, is rolled
-  back the same way.
-  Until now the job only failed, and a node upgraded from a Node manager
-  stayed off the mesh, where nothing could reach it to roll it back. The job
-  says how the rollback went and, where it failed too, the command to run on
-  the node. Nothing is rolled back without a restart or in a dry run.
+  back by itself. Where the daemon ran before the upgrade and the new one
+  does not answer within 120 seconds, or another version answers, the job
+  puts back the backup it took, restarts the service and waits for the
+  previous version to answer; a restart that fails with no daemon answering
+  afterwards (on Windows, a service that does not start again) is rolled
+  back the same way. Until now the job only failed, and a node upgraded
+  from a Node manager stayed off the mesh, where nothing could reach it to
+  roll it back. The job says how the rollback went and, where it failed too,
+  the command to run on the node. Nothing is rolled back without a restart,
+  in a dry run, or where no daemon ran before the upgrade.
 - Helper v20: `install` and `rollback` check every binary before they
   replace any, so one that does not run (a `fips-gateway`, say) no longer
   leaves a mix of old and new binaries. Run `sudo ./deploy/setup-local.sh`

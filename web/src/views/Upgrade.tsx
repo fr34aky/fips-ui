@@ -174,7 +174,7 @@ export function Upgrade() {
                 {dryRun ? <p className="chip accent w-fit">Dry run: nothing will be installed.</p> : (
                   <ul className="list-disc pl-5 text-ink-2 grid gap-1">
                     <li>Current binaries are backed up and can be restored from this page.</li>
-                    {restart ? <li>The daemon restarts: peers drop briefly and the spanning tree re-announces. If the new version does not answer within two minutes, the backup is put back and the service restarted again.</li> : <li>The service is <b>not</b> restarted; the old version keeps running until you restart it, and nothing is rolled back by itself.</li>}
+                    {restart ? <li>The daemon restarts: peers drop briefly and the spanning tree re-announces. If the new version does not answer within two minutes where the old one ran, the backup is put back and the service restarted again.</li> : <li>The service is <b>not</b> restarted; the old version keeps running until you restart it, and nothing is rolled back by itself.</li>}
                   </ul>
                 )}
               </>

@@ -6,7 +6,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFile
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { Job, UpgradeManager, autoRollback, releaseFiles, type GhRelease, type Installer, type InstallResult } from '../server/upgrade.ts';
+import { Job, UpgradeManager, WindowsInstaller, autoRollback, releaseFiles, type GhRelease, type Installer, type InstallResult } from '../server/upgrade.ts';
 
 // ---- releaseFiles -------------------------------------------------------------------------------------------------
 
@@ -37,7 +37,8 @@ test('a release without an artifact for this system is refused, on pfSense witho
 
 test('what is rolled back by itself', () => {
   assert.equal(autoRollback({ failed: 'confirm', backupId: 'b', daemonAnswers: false, ranBefore: true }), true);
-  assert.equal(autoRollback({ failed: 'confirm', backupId: 'b', daemonAnswers: false, ranBefore: false }), true);
+  // No daemon ran before (stopped, or failing on a bug the new version may fix): the old binaries bring nothing back.
+  assert.equal(autoRollback({ failed: 'confirm', backupId: 'b', daemonAnswers: false, ranBefore: false }), false);
   // Another version answering is not the version installed: rolled back too.
   assert.equal(autoRollback({ failed: 'confirm', backupId: 'b', daemonAnswers: true, ranBefore: true }), true);
   assert.equal(autoRollback({ failed: 'restart', backupId: 'b', daemonAnswers: false, ranBefore: true }), true);
@@ -56,7 +57,7 @@ const OLD: Running = { version: '0.1.0', rev: '1111111', revFull: '1111111', pid
  * daemon answers with `answering` until the installer rolls back, then with `back`. Nothing here reaches the
  * helper, sudo or a control socket.
  */
-function failedUpgrade(o: { rollback?: () => Promise<InstallResult>; back?: Running; answering?: Running; backupId?: string }) {
+function failedUpgrade(o: { rollback?: () => Promise<InstallResult>; back?: Running; answering?: Running; backupId?: string; backupVersion?: string }) {
   const dir = mkdtempSync(join(tmpdir(), 'fips-ui-upgrade-'));
   const mgr = new UpgradeManager({ workDir: dir, helperPath: join(dir, 'no-helper'), backupsDir: join(dir, 'backups'), controlSocket: join(dir, 'no.sock') });
   let rolledBack = 0;
@@ -66,7 +67,7 @@ function failedUpgrade(o: { rollback?: () => Promise<InstallResult>; back?: Runn
     install: async () => ({}),
     rollback: async () => { const r = await (o.rollback ?? (async () => ({ restarted: true, pre_rollback_backup: 'PRE' })))(); rolledBack++; return r; },
     restart: async () => '',
-    listBackups: async () => [{ id: 'B1', createdAt: 0, version: 'fips 0.1.0 (rev 1111111)', files: ['fips'] }],
+    listBackups: async () => [{ id: 'B1', createdAt: 0, version: o.backupVersion ?? 'fips 0.1.0 (rev 1111111)', files: ['fips'] }],
   };
   (mgr as unknown as { installer: Installer }).installer = installer;
   mgr.runningVersion = async () => (rolledBack ? (o.back === undefined ? OLD : o.back) : (o.answering ?? null));
@@ -105,7 +106,7 @@ test('a rollback that fails too says so, with the command for the node', async (
 test('the rollback is confirmed only by the backed-up version answering', async () => {
   // Restored on disk, but what answers is still another revision.
   const other = failedUpgrade({ back: { version: '0.2.0', rev: '2222222', revFull: '2222222', pid: 43 } });
-  assert.match((await other.run('confirm')).message, /failed too \(daemon reports 0\.2\.0 \(rev 2222222\), expected fips 0\.1\.0 \(rev 1111111\)\)/);
+  assert.match((await other.run('confirm')).message, /failed too \(daemon reports 0\.2\.0 \(rev 2222222\), expected 0\.1\.0 \(rev 1111111\)\)/);
   // The helper could not restart the service after restoring the backup.
   const down = failedUpgrade({ rollback: async () => ({ restarted: false, pre_rollback_backup: 'PRE' }), back: null });
   assert.match((await down.run('confirm')).message, /failed too \(the installer could not restart the service.*the backup is restored on disk and the daemon is not answering/);
@@ -130,6 +131,78 @@ test('a failed restart with the old daemon still up, or no backup, is not rolled
   await stopped.run('restart', false);
   assert.equal(stopped.rollbacks(), 0);
   assert.equal(stopped.job.result.rolledBack, undefined);
+});
+
+test('the backup\'s VERSION line is compared the way the daemon\'s answer is rendered', async () => {
+  // `fips --version` of a dirty build says "(rev 1a2b3c4, dirty)"; the daemon's answer is read as rev 1a2b3c4-dirty.
+  const dirty = failedUpgrade({ backupVersion: 'fips 0.6.0 (rev 1a2b3c4, dirty)\ntarget: x86_64-unknown-linux-gnu', back: { version: '0.6.0', rev: '1a2b3c4', revFull: '1a2b3c4-dirty', pid: 44 } });
+  assert.match((await dirty.run('confirm')).message, /rolled back to backup B1, and 0\.6\.0 \(rev 1a2b3c4-dirty\) runs again$/);
+  assert.equal(dirty.job.result.rolledBack?.ok, true);
+  // A VERSION file that says nothing usable: whatever comes back is taken.
+  const unknown = failedUpgrade({ backupVersion: 'unknown' });
+  await unknown.run('confirm');
+  assert.equal(unknown.job.result.rolledBack?.ok, true);
+});
+
+test('a failed confirm is not rolled back when no daemon ran before the upgrade', async () => {
+  const { job, run, rollbacks } = failedUpgrade({});
+  const e = await run('confirm', false);
+  assert.equal(rollbacks(), 0);
+  assert.equal(e.message, 'daemon did not answer on the control socket within 120 s after restart');
+  assert.equal(job.result.rolledBack, undefined);
+});
+
+// ---- Windows: a service that does not start again --------------------------------------------------------------
+
+test('Windows: a service that does not start after the swap is reported with the backup, not thrown', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fips-ui-win-'));
+  const bin = join(dir, 'bin'), stage = join(dir, 'stage');
+  mkdirSync(bin); mkdirSync(stage);
+  program(join(bin, 'fips.exe'), 'fips 0.1.0 (rev 1111111)');
+  program(join(stage, 'fips.exe'), 'fips 0.2.0 (rev 2222222)');
+  const win = new WindowsInstaller(bin, join(dir, 'backups'), ['fips.exe'], 'fips');
+  // Stand-ins for sc.exe: the stop works, the start fails.
+  const sc = win as unknown as { stopService(j: Job): Promise<void>; startService(j: Job): Promise<void> };
+  sc.stopService = async () => {};
+  sc.startService = async () => { throw new Error('sc start fips failed: [SC] StartService FAILED 1053'); };
+  const job = new Job('release', { source: 'release', restart: false });
+  const r = await win.install(job, stage, false);
+  assert.equal(r.restarted, false);
+  assert.match(r.restart_failed ?? '', /StartService FAILED 1053/);
+  assert.ok(r.backup_id && readdirSync(join(dir, 'backups')).includes(r.backup_id), 'the backup it took is named');
+  assert.equal(spawnSync(join(bin, 'fips.exe'), ['--version'], { encoding: 'utf8' }).stdout.trim(), 'fips 0.2.0 (rev 2222222)');
+});
+
+test('an install whose service did not start again is rolled back, even with the restart option off', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fips-ui-upgrade-'));
+  const mgr = new UpgradeManager({ workDir: dir, helperPath: join(dir, 'no-helper'), backupsDir: join(dir, 'backups'), controlSocket: join(dir, 'no.sock') });
+  let phase: 'before' | 'down' | 'back' = 'before';
+  const calls: string[] = [];
+  const installer = (r: InstallResult): Installer => ({
+    kind: 'stand-in',
+    check: async () => ({ available: true }),
+    install: async () => { calls.push('install'); phase = 'down'; return r; },
+    rollback: async (_j, id) => { calls.push(`rollback ${id}`); phase = 'back'; return { restarted: true, pre_rollback_backup: 'PRE' }; },
+    restart: async () => '',
+    listBackups: async () => [{ id: 'B1', createdAt: 0, version: 'fips 0.1.0 (rev 1111111)', files: ['fips.exe'] }],
+  });
+  mgr.runningVersion = async () => (phase === 'before' ? OLD : phase === 'back' ? { ...OLD!, pid: 43 } : null);
+  const newJob = () => { const j = new Job('release', { source: 'release', restart: false }); j.defineSteps([['install', 'Install'], ['restart', 'Restart'], ['confirm', 'Confirm'], ['config', 'fips.yaml']]); return j; };
+
+  // Windows: started again whatever the option, and the start failed.
+  (mgr as unknown as { installer: Installer }).installer = installer({ backup_id: 'B1', restarted: false, restart_failed: 'sc start fips failed: 1053' });
+  const job = newJob();
+  await assert.rejects(mgr.installStaged(job, join(dir, 'stage'), 'v0.2.0'), /^Error: sc start fips failed: 1053; binaries are installed and the daemon is not answering.*; rolled back to backup B1, and 0\.1\.0 \(rev 1111111\) runs again$/);
+  assert.deepEqual(calls, ['install', 'rollback B1']);
+  assert.equal(job.result.rolledBack?.ok, true);
+
+  // The helper with the option off: nothing restarted, nothing to confirm, nothing rolled back.
+  phase = 'before'; calls.length = 0;
+  (mgr as unknown as { installer: Installer }).installer = installer({ backup_id: 'B2', restarted: false });
+  const off = newJob();
+  await mgr.installStaged(off, join(dir, 'stage'), 'v0.2.0');
+  assert.deepEqual(calls, ['install']);
+  assert.equal(off.steps.find((s) => s.name === 'restart')?.state, 'skipped');
 });
 
 // ---- the helper's install_binaries -----------------------------------------------------------------------------
