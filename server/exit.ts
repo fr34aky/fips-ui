@@ -73,6 +73,8 @@ export interface ExitState {
   canInstall: boolean;
   /** What the advert's last run did ({@link EXIT_ADVERT_STATE}); null before fips-exit 0.12.0, or before a run. */
   advertRun: AdvertRun | null;
+  /** Why that file is there but could not be read, or is not such a record. */
+  advertRunError?: string;
   /** Why the list could not be read, if it could not. */
   error?: string;
 }
@@ -86,7 +88,8 @@ export interface AdvertRun {
   advertised: boolean;
   /** Why there was no advert, or what stopped the run. */
   why: string | null;
-  event: { id: string; createdAt: number; expires: number; access: string } | null;
+  /** The advert: `npub` is the exit's, the advert's key (FIPS_KEY), which need not be the node's. */
+  event: { id: string; npub: string | null; createdAt: number; expires: number; access: string } | null;
   /** Each relay, and what it said: `accepted`, or why not. */
   relays: Record<string, string>;
   /** `announced`, what keeps it from being seen on the local network, or null with ADVERT_MDNS off. */
@@ -112,7 +115,7 @@ export function parseAdvertRun(raw: string): AdvertRun | null {
   if (!v || typeof v !== 'object' || Array.isArray(v) || count(v.at) === null || typeof v.advertised !== 'boolean') return null;
   const e = v.event as Record<string, unknown> | null;
   const event = e && typeof e === 'object' && typeof e.id === 'string' && /^[0-9a-f]{64}$/.test(e.id) && count(e.created_at) !== null && count(e.expires) !== null
-    ? { id: e.id, createdAt: e.created_at as number, expires: e.expires as number, access: text(e.access, 20) ?? '' } : null;
+    ? { id: e.id, npub: typeof e.npub === 'string' && MESH_NPUB_RE.test(e.npub) ? e.npub : null, createdAt: e.created_at as number, expires: e.expires as number, access: text(e.access, 20) ?? '' } : null;
   const o = v.operator as Record<string, unknown> | null;
   let operator: AdvertRun['operator'] = null;
   if (o && typeof o === 'object' && typeof o.npub === 'string' && MESH_NPUB_RE.test(o.npub)) {
@@ -124,10 +127,19 @@ export function parseAdvertRun(raw: string): AdvertRun | null {
   return { at: v.at as number, advertised: v.advertised, why: text(v.why), event, relays: said(v.relays), lan: text(v.lan), operator };
 }
 
-/** The advert's last run, or null where fips-exit keeps none (before 0.12.0, or before its first run). */
-async function advertRun(): Promise<AdvertRun | null> {
-  const raw = await fs.promises.readFile(EXIT_ADVERT_STATE, 'utf8').catch(() => null);
-  return raw === null || raw.length > 64 * 1024 ? null : parseAdvertRun(raw);
+/** The advert's last run: none where fips-exit keeps no file (before 0.12.0, or before its first run), and why
+ * not where the file is there but cannot be read or is not such a record. */
+export async function advertRun(path = EXIT_ADVERT_STATE): Promise<{ run: AdvertRun | null; error?: string }> {
+  try {
+    const st = await fs.promises.stat(path);
+    if (!st.isFile()) return { run: null, error: `${path} is not a file` };
+    if (st.size > 64 * 1024) return { run: null, error: `${path} is larger than 64 KiB, which no run writes` };
+    const run = parseAdvertRun(await fs.promises.readFile(path, 'utf8'));
+    return run ? { run } : { run: null, error: `${path} is not a record of a run of fips-exit advert` };
+  } catch (e) {
+    const err = e as NodeJS.ErrnoException;
+    return err.code === 'ENOENT' ? { run: null } : { run: null, error: `${path}: ${err.code ?? err.message}` };
+  }
 }
 
 // ------------------------------------------------------------------------------------------- settings
@@ -432,8 +444,8 @@ export async function state(admin = false): Promise<ExitState> {
   const config = { ...read, values };
   const none = { installed, unit: null, payd: null, advert: null, avahi: null, announced: false, operatorLeft: false, version: null, clients: [], clientsFile: EXIT_CLIENTS, config, canInstall, advertRun: null };
   if (!installed) return none;
-  const [unit, payd, advert, avahi, version, run] = await Promise.all([unitState(), unitState(EXIT_UNITS.payd), unitState(EXIT_UNITS.advert), unitState(AVAHI_UNIT, true), binaryVersion(EXIT_DAEMON), advertRun()]);
-  const base = { ...none, unit, payd, advert, avahi, announced: fs.existsSync(AVAHI_FILE), operatorLeft: fs.existsSync(EXIT_OPERATOR), version, advertRun: run };
+  const [unit, payd, advert, avahi, version, kept] = await Promise.all([unitState(), unitState(EXIT_UNITS.payd), unitState(EXIT_UNITS.advert), unitState(AVAHI_UNIT, true), binaryVersion(EXIT_DAEMON), advertRun()]);
+  const base = { ...none, unit, payd, advert, avahi, announced: fs.existsSync(AVAHI_FILE), operatorLeft: fs.existsSync(EXIT_OPERATOR), version, advertRun: kept.run, ...(kept.error ? { advertRunError: kept.error } : {}) };
   try {
     const text = await fs.promises.readFile(EXIT_CLIENTS, 'utf8').catch((e: NodeJS.ErrnoException) => { if (e.code === 'ENOENT') return ''; throw e; });
     return { ...base, clients: parseClients(text) };

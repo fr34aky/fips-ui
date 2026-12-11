@@ -116,7 +116,7 @@ function App({ route }: { route: AppRoute }) {
       case 'access': body = <Access snap={snap} onProbe={probe} readOnly={!!health?.readOnly} prefillNpub={route.params.get('name')} />; break;
       case 'gateway': body = <Gateway snap={snap} />; break;
       case 'pubdom': body = <PublicDomains health={health} />; break;
-      case 'exit': body = <ExitNode readOnly={!!health?.readOnly} nodeManagement={!!health?.nodeManagement} npub={snap.status?.npub} />; break;
+      case 'exit': body = <ExitNode readOnly={!!health?.readOnly} nodeManagement={!!health?.nodeManagement} />; break;
       case 'upgrade': body = <Upgrade />; break;
       case 'fleet': body = <Fleet snap={snap} />; break;
       case 'security': body = <Security readOnly={!!health?.readOnly} />; break;

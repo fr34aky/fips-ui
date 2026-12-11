@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { ipv6Bytes, fipsAddress, innerIpv4, parseClients, EXIT_NAME_RE, EXIT_SETTINGS, checkForInstalled, checkSetting, parseAdvertRun, scriptRelays, scriptTakesMdns, scriptTakesOperator, parseConfig, quoteValue, readConfig, readersOf, renderConfig } from '../server/exit.ts';
+import os from 'node:os';
+import path from 'node:path';
+import { ipv6Bytes, fipsAddress, innerIpv4, parseClients, EXIT_NAME_RE, EXIT_SETTINGS, checkForInstalled, checkSetting, advertRun, parseAdvertRun, scriptRelays, scriptTakesMdns, scriptTakesOperator, parseConfig, quoteValue, readConfig, readersOf, renderConfig } from '../server/exit.ts';
 
 const inner = (a: string) => innerIpv4(ipv6Bytes(a)!);
 
@@ -197,7 +199,7 @@ function helperCheck(lines: string[]): { status: number | null; out: string } {
   const helper = fs.readFileSync(new URL('../scripts/fips-ui-helper', import.meta.url), 'utf8');
   const py = /^read -r -d '' EXIT_CONFIG_PY <<'PY' \|\| true\n([\s\S]*?)\nPY$/m.exec(helper)![1];
   const keys = /^EXIT_KEYS='([A-Z0-9_ ]+)'$/m.exec(helper)![1];
-  const dir = fs.mkdtempSync(new URL('./.tmp-helper-', import.meta.url).pathname);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fips-ui-helper-'));
   try {
     fs.writeFileSync(`${dir}/check.py`, py); fs.writeFileSync(`${dir}/new`, lines.join('\n') + '\n'); fs.writeFileSync(`${dir}/old`, '');
     const r = spawnSync('python3', ['-I', `${dir}/check.py`, `${dir}/new`, `${dir}/old`, keys], { encoding: 'utf8' });
@@ -219,7 +221,7 @@ test('the helper takes an npub for OPERATOR, and nothing else', { skip: spawnSyn
 const ID = 'ab'.repeat(32);
 const RUN = {
   at: 1765400000, advertised: true, why: null,
-  event: { id: ID, created_at: 1765400000, expires: 1765410800, access: 'paid' },
+  event: { id: ID, npub: ORG, created_at: 1765400000, expires: 1765410800, access: 'paid' },
   relays: { 'wss://relay.example': 'accepted', 'ws://npub1x.fips': 'not tried: no address' },
   lan: 'announced',
   operator: { npub: ORG, answered: true, list: { name: 'Example', about: 'exits', list_at: 1765300000, id: ID, exits: [ORG], names_this_exit: true }, relays: { 'wss://relay.example': 'has it' } },
@@ -229,7 +231,7 @@ test('the advert\'s last run is read field by field, and nothing else of the fil
   const r = parseAdvertRun(JSON.stringify(RUN))!;
   assert.deepEqual(r, {
     at: 1765400000, advertised: true, why: null,
-    event: { id: ID, createdAt: 1765400000, expires: 1765410800, access: 'paid' },
+    event: { id: ID, npub: ORG, createdAt: 1765400000, expires: 1765410800, access: 'paid' },
     relays: RUN.relays, lan: 'announced',
     operator: { npub: ORG, answered: true, list: { name: 'Example', about: 'exits', listAt: 1765300000, id: ID, exits: [ORG], namesThisExit: true }, relays: { 'wss://relay.example': 'has it' } },
   });
@@ -242,6 +244,7 @@ test('the advert\'s last run is read field by field, and nothing else of the fil
   const odd = parseAdvertRun(JSON.stringify({ ...RUN, event: { ...RUN.event, id: 'x' }, relays: { a: 'accepted', b: 7 }, lan: 3,
     operator: { ...RUN.operator, list: { ...RUN.operator.list, exits: [ORG, 'nsec1', 5] } } }))!;
   assert.equal(odd.event, null); assert.deepEqual(odd.relays, { a: 'accepted' }); assert.equal(odd.lan, null);
+  assert.equal(parseAdvertRun(JSON.stringify({ ...RUN, event: { ...RUN.event, npub: 'npub1short' } }))!.event!.npub, null, 'an event without the exit\'s npub is still shown');
   assert.deepEqual(odd.operator!.list!.exits, [ORG]);
   assert.equal(parseAdvertRun(JSON.stringify({ ...RUN, operator: { ...RUN.operator, npub: 'npub1short' } }))!.operator, null);
   // Control characters become spaces, and long words are cut.
@@ -250,6 +253,24 @@ test('the advert\'s last run is read field by field, and nothing else of the fil
   // Counted in characters, as fips-exit counts the name's 40: an emoji is not cut in half.
   const name = `${'n'.repeat(39)}\u{1F30D}x`;
   assert.equal(parseAdvertRun(JSON.stringify({ ...RUN, operator: { ...RUN.operator, list: { ...RUN.operator.list, name } } }))!.operator!.list!.name, `${'n'.repeat(39)}\u{1F30D}`);
+});
+
+test('a run kept is read, none is none, and one that cannot be read says why', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fips-ui-advert-'));
+  try {
+    assert.deepEqual(await advertRun(`${dir}/advert.json`), { run: null }, 'before 0.12.0, or before a run');
+    fs.writeFileSync(`${dir}/advert.json`, JSON.stringify(RUN));
+    assert.equal((await advertRun(`${dir}/advert.json`)).run!.at, RUN.at);
+    fs.writeFileSync(`${dir}/advert.json`, '{"at": "soon"}');
+    assert.match((await advertRun(`${dir}/advert.json`)).error!, /not a record of a run/);
+    fs.writeFileSync(`${dir}/advert.json`, ' '.repeat(64 * 1024 + 1));
+    assert.match((await advertRun(`${dir}/advert.json`)).error!, /larger than 64 KiB/);
+    assert.match((await advertRun(dir)).error!, /is not a file/);
+    if (process.getuid?.() !== 0) {
+      fs.writeFileSync(`${dir}/advert.json`, JSON.stringify(RUN)); fs.chmodSync(`${dir}/advert.json`, 0o000);
+      assert.match((await advertRun(`${dir}/advert.json`)).error!, /EACCES/);
+    }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('a changed key restarts the units that read it', () => {

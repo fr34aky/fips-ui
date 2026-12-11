@@ -520,8 +520,8 @@ export function createAdminHandler(opts: AdminOptions) {
         if (!changed.length && cur.base !== 'none') { sendJson(res, 200, { ok: true, changed: false, restarted: [] }); return true; }
         const restart = readersOf(changed);
         // Where the advert is announced, or whom it names as running the exit, changed: the advert runs at once if its
-        // timer runs (helper v16; with an older one ADVERT_MDNS and OPERATOR can only be removed, and that waits for
-        // the next run).
+        // timer runs. That is helper v16's --advert, which v19 (OPERATOR's) has too; with a helper older than v16 the
+        // two keys can only be removed, and that waits for the next run.
         const advert = changed.some((k) => k === 'ADVERT_MDNS' || k === 'OPERATOR') && ((await helperInfo()).version ?? 0) >= EXIT_MDNS_HELPER_VERSION;
         // Up to two restarts of each unit (the change, and the rollback), each up to systemd's stop timeout.
         const result = await helperJson<Record<string, unknown>>(['exit-config-apply', '--base', base, ...(restart.length ? ['--restart', restart.join(',')] : []), ...(advert ? ['--advert'] : [])], next, 10 * 60_000);

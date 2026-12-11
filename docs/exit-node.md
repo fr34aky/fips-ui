@@ -120,10 +120,22 @@ not: 0.8.0 named an operator of its own, from a file, and 0.9.0 and 0.10.0 read 
 
 The **Last advert** card shows what the advert's last run found: the organization's name, its newest list
 and its date, whether that list names this exit, and per relay whether the relay has the list, was given it,
-or refused it. Where the list does not name this exit, the card gives the command that makes one that does,
+or refused it. Where the list does not name this exit, the card gives the command that makes one that does:
 the exits already on it and this one (`fips-exit-pay operator <npub> --exits "…" > list.json`), to be signed by
-the organization in any Nostr signer and published with `fips-exit-pay operator --publish`. fips-ui never
-holds the organization's key, and does not sign or publish the list.
+the organization in any Nostr signer, keeping its date, and published with `fips-exit-pay operator --publish`.
+`--exits` names every exit on the list, and a new list replaces the old, so the command is offered only from a
+list the run found. Where no relay answered, the card says so and offers none. Where the relays answered but
+none has a list, the card says to check first, with `fips-exit-pay operator <npub>`, for one held elsewhere,
+and gives the command for a first list. A list that already names 100 exits, the most a list takes, gets no
+command. The exit's npub in the command is the advert's own (fips-exit's `FIPS_KEY`), from the run, which need
+not be the node's. To admins the card also says when `OPERATOR` has changed since the run. fips-ui never holds
+the organization's key, and does not sign or publish the list.
+
+The card reads `/var/lib/fips-exit/advert.json`, which fips-exit (0.12.0 on) writes after each run of the
+advert, world-readable: everything in it is in the advert or was said by the relays. The backend reads it
+field by field, and leaves out whatever is not of its kind. Before 0.12.0, or before the first run, there is
+no file, and the card says there is no run to show; a file that cannot be read, or is not such a record, is
+said as such.
 
 ![Last advert: what each relay said of the advert and of the organization's list](screenshots/exit-node-last-advert.png)
 
