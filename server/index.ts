@@ -158,6 +158,9 @@ interface Snapshot {
 
 const sseClients = new Set<Res>();
 let lastSnapshot: Snapshot | null = null;
+/** fips's own npub, which is the exit's key: from the last snapshot, or asked. */
+const ownNpubForExit = async (): Promise<string | undefined> =>
+  (lastSnapshot?.status as { npub?: string } | undefined)?.npub ?? query<{ npub?: string }>('show_status', undefined, { timeoutMs: 2000 }).then((s) => s.npub, () => undefined);
 let pollTimer: NodeJS.Timeout | null = null;
 let tick = 0;
 let polling = false;
@@ -542,7 +545,7 @@ async function route(req: Req, res: Res) {
   // Public domain names (server/pubdom.ts): /api/pubdom/state says what is installed and running right now;
   // /api/pubdom/<resolver|server>/<command> proxies the read-only commands, for every role.
   // The exit node (server/exit.ts): what is installed, whether it runs, and the client list, for every role.
-  if (p === '/api/exit/state') { if (method !== 'GET') throw new HttpError(405, 'GET only'); return json(res, 200, await exitState(isAdminReq(req))); }
+  if (p === '/api/exit/state') { if (method !== 'GET') throw new HttpError(405, 'GET only'); return json(res, 200, await exitState(isAdminReq(req), ownNpubForExit)); }
   if (p === '/api/exit/settings') { if (method !== 'GET') throw new HttpError(405, 'GET only'); return json(res, 200, EXIT_SETTINGS); }
   if (p === '/api/exit/releases') {
     if (method !== 'GET') throw new HttpError(405, 'GET only');

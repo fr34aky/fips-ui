@@ -19,6 +19,8 @@ export const EXIT_SCRIPT = process.env.FIPS_EXIT_SCRIPT ?? '/usr/local/sbin/fips
 export const EXIT_DAEMON = process.env.FIPS_EXIT_DAEMON ?? '/usr/local/sbin/fips-exitd';
 export const EXIT_CLIENTS = process.env.FIPS_EXIT_CLIENTS ?? '/etc/fips-exit/clients';
 export const EXIT_CONFIG = process.env.FIPS_EXIT_CONFIG ?? '/etc/fips-exit/config';
+/** The operator's signed event, kept by `fips-exit operator` (0644, root's): who runs this exit, for its adverts. */
+export const EXIT_OPERATOR = process.env.FIPS_EXIT_OPERATOR ?? '/etc/fips-exit/operator.json';
 export const EXIT_UNIT = 'fips-exit';
 /** The units fips-exit installs, as the helper's `service` verb names them, and their systemd unit files. */
 export const EXIT_UNITS = { exit: 'fips-exit.service', payd: 'fips-exit-payd.service', advert: 'fips-exit-advert.timer' } as const;
@@ -66,6 +68,12 @@ export interface ExitState {
   config: ExitConfig;
   /** Whether the helper can install fips-exit here: Linux with systemd (its units), and not NixOS. */
   canInstall: boolean;
+  /** Who signed that they run this exit, as `fips-exit operator` kept it; null when nobody is named. */
+  operator: ExitOperator | null;
+  /** Why the operator's file could not be read, if it could not. */
+  operatorError?: string;
+  /** Whether the fips-exit installed has `fips-exit operator` (from {@link OPERATOR_SINCE} on); asked for admins only. */
+  takesOperator: boolean;
   /** Why the list could not be read, if it could not. */
   error?: string;
 }
@@ -221,6 +229,137 @@ export const readExitScript = (): Promise<string | null> => fs.promises.readFile
 /** Whether the fips-exit script reads ADVERT_MDNS (0.7.0 on): no older one names it. */
 export const scriptTakesMdns = (script: string): boolean => /\bADVERT_MDNS\b/.test(script);
 
+// ------------------------------------------------------------------------------------------- operator
+// Who runs the exit (fips-exit's docs/web-of-trust.md, phase 1): the operator signs, with their own Nostr key and
+// their own signer, an event that says they run this exit until a date; `fips-exit operator` prints it and takes it
+// back signed, checks it as a client will, and keeps it in /etc/fips-exit/operator.json. Each advert then carries
+// their key, the dates and their signature. The page shows what is kept and drives the two steps through the
+// helper; the operator's secret key never comes here.
+
+/** The first fips-exit with `fips-exit operator`. */
+export const OPERATOR_SINCE = '0.8.0';
+/** Whether the fips-exit script has `fips-exit operator` (0.8.0 on): no older one names OPERATOR_D_TAG. */
+export const scriptTakesOperator = (script: string): boolean => /\bOPERATOR_D_TAG\b/.test(script);
+/** As fips-exit's script: from 30 days before the event runs out, each advert says to sign again; one that runs out
+ * before an advert made now would (an advert holds three hours) names nobody. */
+export const OPERATOR_WARN_SECS = 30 * 86400;
+const ADVERT_TTL_SECS = 3 * 3600;
+/** As fips-exit's MAX_OPERATOR and MAX_SKEW: an event holds for 366 days at most, and is not signed ahead of the clock. */
+const OPERATOR_MAX_SECS = 366 * 86400;
+const MAX_SKEW_SECS = 600;
+const OPERATOR_KIND = 30078;
+const OPERATOR_D_TAG = 'fips-exit-operator';
+/** At most what is read of the file, and what the helper takes back: as fips-exit's OPERATOR_MAX_BYTES. */
+export const OPERATOR_MAX_BYTES = 64 * 1024;
+
+export interface ExitOperator {
+  /** The operator's npub (NIP-19), from the event's pubkey. */
+  npub: string;
+  /** Unix seconds until which they say they run it: the event's NIP-40 expiration. */
+  until: number;
+  /** ok; soon: within 30 days, sign again; over: it runs out before an advert made now would, so none names them.
+   * An event the adverts cannot carry at all (another exit's, altered, dates out of bounds) is no operator, and
+   * `operatorError` says why. */
+  standing: 'ok' | 'soon' | 'over';
+}
+
+const BECH32 = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l';
+function polymod(values: number[]): number {
+  const gen = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
+  let chk = 1;
+  for (const v of values) {
+    const top = chk >>> 25;
+    chk = (((chk & 0x1ffffff) << 5) ^ v) >>> 0;
+    for (let i = 0; i < 5; i++) if ((top >>> i) & 1) chk = (chk ^ gen[i]) >>> 0;
+  }
+  return chk;
+}
+
+/** The npub (NIP-19, bech32) of a key given as 64 hex digits. */
+export function npubOf(hex: string): string {
+  const values: number[] = [];
+  let acc = 0, bits = 0;
+  for (let i = 0; i < hex.length; i += 2) {
+    acc = ((acc << 8) | parseInt(hex.slice(i, i + 2), 16)) & 0xfff;
+    bits += 8;
+    while (bits >= 5) { bits -= 5; values.push((acc >>> bits) & 31); }
+  }
+  if (bits) values.push((acc << (5 - bits)) & 31);
+  const hrp = [...'npub'].map((c) => c.charCodeAt(0));
+  const check = polymod([...hrp.map((c) => c >>> 5), 0, ...hrp.map((c) => c & 31), ...values, 0, 0, 0, 0, 0, 0]) ^ 1;
+  for (let i = 0; i < 6; i++) values.push((check >>> (5 * (5 - i))) & 31);
+  return 'npub1' + values.map((v) => BECH32[v]).join('');
+}
+
+const isHex = (v: unknown, digits: number): v is string => typeof v === 'string' && v.length === digits && /^[0-9a-f]+$/.test(v);
+
+/**
+ * Who the kept event names, checked as fips-exit's `operator_of` checks it before an advert carries it: the event
+ * `fips-exit operator` prints, for this exit (`exitNpub`, fips's own npub, which is the exit's key), its id the hash
+ * of what it says, and dates in bounds. All but the signature, which node:crypto cannot check (BIP-340): fips-exit
+ * checked it when it took the event back, and only root writes the file. With `exitNpub` unknown (fips not
+ * answering), whose exit it names is not checked. A reason when the adverts name nobody for it.
+ */
+export function readOperator(text: string, now: number, exitNpub?: string): { operator: ExitOperator } | { reason: string } {
+  let event: unknown;
+  try { event = JSON.parse(text); } catch { return { reason: 'not JSON' }; }
+  if (!event || typeof event !== 'object' || Array.isArray(event)) return { reason: 'not a Nostr event (a JSON object)' };
+  const { kind, content, tags, pubkey, created_at: createdAt, id, sig } = event as Record<string, unknown>;
+  const same = (tag: unknown, words: string[]) => Array.isArray(tag) && tag.length === words.length && tag.every((w, i) => w === words[i]);
+  if (kind !== OPERATOR_KIND || content !== '' || !Array.isArray(tags) || tags.length !== 3 || !same(tags[0], ['d', OPERATOR_D_TAG])
+    || !Array.isArray(tags[1]) || tags[1].length !== 2 || tags[1][0] !== 'p' || !isHex(tags[1][1], 64)
+    || !Array.isArray(tags[2]) || tags[2].length !== 2 || tags[2][0] !== 'expiration' || typeof tags[2][1] !== 'string' || !/^[1-9][0-9]{0,15}$/.test(tags[2][1])) {
+    return { reason: 'not the event `fips-exit operator` prints: its kind, tags or content differ' };
+  }
+  const exit = tags[1][1] as string, expiration = tags[2][1] as string;
+  if (exitNpub && npubOf(exit) !== exitNpub) return { reason: 'signed for another exit, not this one (its p tag names another key: was this node given a new identity?)' };
+  if (!isHex(pubkey, 64) || !isHex(sig, 128) || !isHex(id, 64) || typeof createdAt !== 'number' || !Number.isSafeInteger(createdAt) || createdAt < 0) {
+    return { reason: 'not signed: no pubkey, id or sig in lower-case hex, or no created_at' };
+  }
+  if (pubkey === exit) return { reason: "signed with this exit's own key: the operator signs with theirs" };
+  const signed = `[0,"${pubkey}",${createdAt},${OPERATOR_KIND},[["d","${OPERATOR_D_TAG}"],["p","${exit}"],["expiration","${expiration}"]],""]`;
+  if (createHash('sha256').update(signed).digest('hex') !== id) return { reason: 'its id is not the hash of what it says' };
+  const until = Number(expiration);
+  if (until <= createdAt) return { reason: 'it ends before it was signed' };
+  if (createdAt > now + MAX_SKEW_SECS) return { reason: 'it was signed ahead of this clock' };
+  if (until - createdAt > OPERATOR_MAX_SECS) return { reason: 'it holds for longer than 366 days' };
+  const standing = until < now + ADVERT_TTL_SECS ? 'over' : until - now <= OPERATOR_WARN_SECS ? 'soon' : 'ok';
+  return { operator: { npub: npubOf(pubkey), until, standing } };
+}
+
+/** The operator's file: who it names, or why the adverts name nobody; nobody and nothing to say when there is none.
+ * `exitNpub` is asked only when there is a file. */
+async function operatorKept(now: number, exitNpub: () => Promise<string | undefined>): Promise<{ operator: ExitOperator | null; operatorError?: string }> {
+  let text: string;
+  try {
+    const handle = await fs.promises.open(EXIT_OPERATOR, 'r');
+    try {
+      const { size } = await handle.stat();
+      if (size > OPERATOR_MAX_BYTES) return { operator: null, operatorError: `${EXIT_OPERATOR} is larger than one event: the adverts name nobody until it is signed again` };
+      text = (await handle.readFile()).subarray(0, OPERATOR_MAX_BYTES).toString('utf8');
+    } finally { await handle.close(); }
+  } catch (e) {
+    const err = e as NodeJS.ErrnoException;
+    return err.code === 'ENOENT' ? { operator: null } : { operator: null, operatorError: `${EXIT_OPERATOR}: ${err.message}` };
+  }
+  const read = readOperator(text, now, await exitNpub().catch(() => undefined));
+  return 'operator' in read ? read : { operator: null, operatorError: `${EXIT_OPERATOR}: ${read.reason}: the adverts name nobody until it is signed again` };
+}
+
+// Whether the installed script has `fips-exit operator`, kept while the script is the same file (mtime and size): the
+// state is polled, and the script is over 100 KiB.
+let takesOperatorSeen: { key: string; takes: boolean } | null = null;
+async function installedTakesOperator(): Promise<boolean> {
+  const st = await fs.promises.stat(EXIT_SCRIPT).catch(() => null);
+  if (!st) return false;
+  const key = `${st.mtimeMs}:${st.size}:${st.ino}`;
+  if (takesOperatorSeen?.key !== key) {
+    const script = await readExitScript();
+    takesOperatorSeen = { key, takes: script !== null && scriptTakesOperator(script) };
+  }
+  return takesOperatorSeen.takes;
+}
+
 /**
  * Why ADVERT_RELAYS or ADVERT_MDNS in `set` is more than the fips-exit installed does, or null. The script reads the
  * keys at every advert, so the script is asked (`script`, called only when ADVERT_RELAYS is set or ADVERT_MDNS is
@@ -353,16 +492,17 @@ function unitState(unit: string = EXIT_UNITS.exit, unknown = false): Promise<Exi
   });
 }
 
-/** Viewers get the settings' keys only: the file names payout addresses and mints, and a viewer may be on the mesh. */
-export async function state(admin = false): Promise<ExitState> {
+/** Viewers get the settings' keys only: the file names payout addresses and mints, and a viewer may be on the mesh.
+ * `exitNpub` is fips's own npub, the exit's key, to check the operator's event against. */
+export async function state(admin = false, exitNpub: () => Promise<string | undefined> = async () => undefined): Promise<ExitState> {
   const { installed, canInstall } = detect();
   const { text: _text, ...read } = await readConfig();
   const values = admin ? Object.fromEntries(Object.entries(read.values).filter(([k]) => SPEC.has(k))) : {};
   const config = { ...read, values };
-  const none = { installed, unit: null, payd: null, advert: null, avahi: null, announced: false, version: null, clients: [], clientsFile: EXIT_CLIENTS, config, canInstall };
+  const none = { installed, unit: null, payd: null, advert: null, avahi: null, announced: false, version: null, clients: [], clientsFile: EXIT_CLIENTS, config, canInstall, operator: null, takesOperator: false };
   if (!installed) return none;
-  const [unit, payd, advert, avahi, version] = await Promise.all([unitState(), unitState(EXIT_UNITS.payd), unitState(EXIT_UNITS.advert), unitState(AVAHI_UNIT, true), binaryVersion(EXIT_DAEMON)]);
-  const base = { ...none, unit, payd, advert, avahi, announced: fs.existsSync(AVAHI_FILE), version };
+  const [unit, payd, advert, avahi, version, kept, takesOperator] = await Promise.all([unitState(), unitState(EXIT_UNITS.payd), unitState(EXIT_UNITS.advert), unitState(AVAHI_UNIT, true), binaryVersion(EXIT_DAEMON), operatorKept(Math.floor(Date.now() / 1000), exitNpub), admin ? installedTakesOperator() : false]);
+  const base = { ...none, unit, payd, advert, avahi, announced: fs.existsSync(AVAHI_FILE), version, ...kept, takesOperator };
   try {
     const text = await fs.promises.readFile(EXIT_CLIENTS, 'utf8').catch((e: NodeJS.ErrnoException) => { if (e.code === 'ENOENT') return ''; throw e; });
     return { ...base, clients: parseClients(text) };

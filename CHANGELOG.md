@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Exit node: **Who runs it**, fips-exit 0.8.0's operator (its Web of Trust,
+  phase 1). The operator signs, with their own Nostr key and their own
+  signer, an event saying that they run this exit until a date; each advert
+  then carries it, and fips2go and `fips-exit-pay find` show the exit as run
+  by that npub. The card shows who is named and until when, and from 30 days
+  before that date that it is time to sign again. An admin gets the event to
+  sign (`fips-exit operator --days N`), signs it elsewhere (Amber through
+  `fips-exit-pay sign`, `nak`, a bunker, an extension), and pastes it back;
+  fips-exit checks and keeps it, and the advert runs at once. The operator's
+  secret key never reaches the node. Needs helper v17 (`exit-operator-print`,
+  `exit-operator-take`): run `sudo ./deploy/setup-local.sh` once. With an
+  older fips-exit the card says to update it.
+
 ## [0.18.0] - 2026-11-30
 
 ### Added

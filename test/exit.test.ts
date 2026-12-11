@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
-import { ipv6Bytes, fipsAddress, innerIpv4, parseClients, EXIT_NAME_RE, EXIT_SETTINGS, checkForInstalled, checkSetting, scriptRelays, scriptTakesMdns, parseConfig, quoteValue, readConfig, readersOf, renderConfig } from '../server/exit.ts';
+import { ipv6Bytes, fipsAddress, innerIpv4, parseClients, EXIT_NAME_RE, EXIT_SETTINGS, OPERATOR_WARN_SECS, checkForInstalled, checkSetting, npubOf, readOperator, scriptRelays, scriptTakesMdns, scriptTakesOperator, parseConfig, quoteValue, readConfig, readersOf, renderConfig } from '../server/exit.ts';
+import { EXIT_OPERATOR_HELPER_VERSION } from '../server/admin.ts';
 
 const inner = (a: string) => innerIpv4(ipv6Bytes(a)!);
 
@@ -190,4 +191,71 @@ test('the settings file is read with the hash the helper compares', async () => 
     assert.equal(c.base, createHash('sha256').update('ADVERT_NAME=htpc\nFIPS_KEY=/k\n').digest('hex'));
     assert.deepEqual(c.other, ['FIPS_KEY']);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('an npub is written as fips-exit and fips2go write it', () => {
+  // As fips-exit-pay's npub_of and fips2go's advert.py npub_of give them.
+  assert.equal(npubOf('2f8bde4d1a07209355b4a7250a5c5128e88b84bddc619ab7cba8d569b240efe4'), 'npub1979aung6qusfx4d55ujs5hz39r5ghp9am3se4d7t4r2knvjqaljqevzcrp');
+  assert.equal(npubOf('f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9'), 'npub1lycg5qvjtrp3qjf5f7zl382j9x6nrjz9sdhenvyxq8c3808qxmus6gq266');
+  assert.equal(npubOf('00'.repeat(32)), 'npub1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqzqujme');
+  assert.equal(npubOf('ff'.repeat(32)), 'npub1lllllllllllllllllllllllllllllllllllllllllllllllllllsq7lrjw');
+});
+
+test('the operator is read from the event fips-exit kept, checked as fips-exit checks it but for the signature', () => {
+  // fips-exit's vector (payd/proto/vectors/advert.json, "the operator signed it for this exit"), kept as fips-exit keeps it.
+  const exit = 'f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9';
+  const key = '2f8bde4d1a07209355b4a7250a5c5128e88b84bddc619ab7cba8d569b240efe4';
+  const exitNpub = 'npub1lycg5qvjtrp3qjf5f7zl382j9x6nrjz9sdhenvyxq8c3808qxmus6gq266';
+  const npub = 'npub1979aung6qusfx4d55ujs5hz39r5ghp9am3se4d7t4r2knvjqaljqevzcrp';
+  const vector = {
+    id: '17a2f78272667754b06a6381a889a6fbcd4fc75484cef0930e87910b546a4f11', pubkey: key, created_at: 1799000000, kind: 30078,
+    tags: [['d', 'fips-exit-operator'], ['p', exit], ['expiration', '1814724800']], content: '',
+    sig: '30faa7fe0153761e56df86f5db8a69a9411bfb2d6d2f95d27b8a3c9fef5a36ceeb23a533781cfcf72bf82ad19fb1b65508015f2b953f413a799a8513aff4c82f',
+  };
+  const now = 1_799_000_100;
+  assert.deepEqual(readOperator(JSON.stringify(vector), now, exitNpub), { operator: { npub, until: 1814724800, standing: 'ok' } });
+  // fips's npub unknown: whose exit it names is not checked.
+  assert.deepEqual(readOperator(JSON.stringify(vector), now), { operator: { npub, until: 1814724800, standing: 'ok' } });
+
+  // The same event made for other dates, with its id the hash of what it says.
+  const made = (created: number, until: number, pubkey = key, p = exit) => {
+    const id = createHash('sha256').update(`[0,"${pubkey}",${created},30078,[["d","fips-exit-operator"],["p","${p}"],["expiration","${until}"]],""]`).digest('hex');
+    return JSON.stringify({ ...vector, id, pubkey, created_at: created, tags: [['d', 'fips-exit-operator'], ['p', p], ['expiration', String(until)]] });
+  };
+  const standing = (until: number) => { const r = readOperator(made(now - 86400, until), now, exitNpub); return 'operator' in r ? r.operator.standing : r.reason; };
+  assert.equal(standing(now + OPERATOR_WARN_SECS + 1), 'ok');
+  assert.equal(standing(now + OPERATOR_WARN_SECS), 'soon');
+  // An advert holds three hours: an event that runs out sooner is in none.
+  assert.equal(standing(now + 3 * 3600), 'soon');
+  assert.equal(standing(now + 3 * 3600 - 1), 'over');
+  assert.equal(standing(now - 1), 'over');
+
+  const reason = (text: string) => { const r = readOperator(text, now, exitNpub); return 'reason' in r ? r.reason : 'holds'; };
+  assert.match(reason(JSON.stringify({ ...vector, tags: [...vector.tags.slice(0, 2), ['expiration', '1814724801']] })), /id is not the hash/);
+  assert.match(reason(made(now - 86400, now + 86400, key, 'a'.repeat(64))), /signed for another exit/);
+  assert.ok('operator' in readOperator(made(now - 86400, now + 86400, key, 'a'.repeat(64)), now), 'not checked without fips\'s npub');
+  assert.match(reason(made(now - 86400, now + 86400, exit)), /this exit's own key/);
+  assert.match(reason(made(now - 86400, now - 86400)), /ends before it was signed/);
+  assert.match(reason(made(now + 601, now + 86400)), /ahead of this clock/);
+  assert.equal(reason(made(now + 600, now + 86400)), 'holds');
+  assert.match(reason(made(now - 86400, now - 86400 + 366 * 86400 + 1)), /longer than 366 days/);
+  assert.equal(reason(made(now - 86400, now - 86400 + 366 * 86400)), 'holds');
+  for (const bad of [
+    { ...vector, kind: 1 }, { ...vector, content: 'x' }, { ...vector, tags: [...vector.tags, ['t', 'x']] },
+    { ...vector, tags: [['d', 'other'], ...vector.tags.slice(1)] }, { ...vector, tags: [vector.tags[0], ['p', exit.toUpperCase()], vector.tags[2]] },
+    { ...vector, tags: [...vector.tags.slice(0, 2), ['expiration', '01814724800']] },
+  ]) assert.match(reason(JSON.stringify(bad)), /not the event `fips-exit operator` prints/, JSON.stringify(bad).slice(0, 80));
+  for (const bad of [{ ...vector, sig: 'b'.repeat(127) }, { ...vector, pubkey: key.toUpperCase() }, { ...vector, created_at: '1799000000' }, { ...vector, id: undefined }]) {
+    assert.match(reason(JSON.stringify(bad)), /not signed/);
+  }
+  assert.equal(reason('not json'), 'not JSON');
+  assert.match(reason('[]'), /not a Nostr event/);
+});
+
+test('the operator is named from fips-exit 0.8.0 on, through helper v17', () => {
+  assert.equal(scriptTakesOperator('OPERATOR_D_TAG = "fips-exit-operator"\n'), true);
+  assert.equal(scriptTakesOperator('ADVERT_MDNS = "off"\n'), false);
+  const helper = fs.readFileSync(new URL('../scripts/fips-ui-helper', import.meta.url), 'utf8');
+  assert.ok(Number(/^HELPER_VERSION=(\d+)$/m.exec(helper)?.[1]) >= EXIT_OPERATOR_HELPER_VERSION);
+  for (const verb of ['exit-operator-print)', 'exit-operator-take)']) assert.ok(helper.includes(`\n  ${verb}`), verb);
 });

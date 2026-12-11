@@ -17,13 +17,22 @@ export const EXIT_HELPER_VERSION = 14;
 export const EXIT_MANAGE_HELPER_VERSION = 15;
 /** Helper version that writes ADVERT_MDNS (server/admin.ts). */
 export const EXIT_MDNS_HELPER_VERSION = 16;
+/** Helper version with exit-operator-print and exit-operator-take: who runs the exit (server/admin.ts). */
+export const EXIT_OPERATOR_HELPER_VERSION = 17;
+/** The first fips-exit with `fips-exit operator` (server/exit.ts OPERATOR_SINCE). */
+export const OPERATOR_SINCE = '0.8.0';
 export interface ExitClient { address: string; inner: string; name: string; served: boolean }
 export interface ExitUnit { active: string; enabled: string }
 export interface ExitConfig { path: string; base: string; values: Record<string, string>; other: string[]; error?: string }
+/** Who signed that they run the exit, as `fips-exit operator` kept it (server/exit.ts). */
+export interface ExitOperator { npub: string; until: number; standing: 'ok' | 'soon' | 'over' }
 export interface ExitState {
   installed: boolean; unit: ExitUnit | null; payd: ExitUnit | null; advert: ExitUnit | null; avahi: ExitUnit | null; announced: boolean; version: string | null;
   clients: ExitClient[]; clientsFile: string; config: ExitConfig; canInstall: boolean; error?: string;
+  operator: ExitOperator | null; operatorError?: string; takesOperator: boolean;
 }
+export interface ExitOperatorPrint { ok: boolean; event?: string; detail?: string; error?: string }
+export interface ExitOperatorTake { ok: boolean; detail?: string; /** the advert was started at once */ advert?: boolean; error?: string }
 /** One key of /etc/fips-exit/config as the page edits it (server/exit.ts EXIT_SETTINGS). */
 export interface ExitSetting { key: string; section: 'network' | 'access' | 'paid' | 'advert'; label: string; help: string; placeholder?: string; choices?: string[]; readers: Array<'exit' | 'payd'> }
 export interface ExitResult { ok: boolean; detail?: string; error?: string }
@@ -62,6 +71,8 @@ export const adminApi = {
   exitInstall: (tag?: string) => api.post<ExitInstallResult>('/api/admin/exit/install', tag ? { tag } : {}),
   exitUpdate: (tag?: string) => api.post<ExitInstallResult>('/api/admin/exit/update', tag ? { tag } : {}),
   exitConfig: (set: Record<string, string>, base: string) => api.post<ExitConfigResult>('/api/admin/exit/config', { set, base }),
+  exitOperatorPrint: (days: number) => api.post<ExitOperatorPrint>('/api/admin/exit/operator/print', { days }),
+  exitOperatorTake: (event: string) => api.post<ExitOperatorTake>('/api/admin/exit/operator/take', { event }),
   // Public domains (docs/public-domains.md): files through the helper, actions over the control sockets.
   pubdomZone: (file: string, content: string, base: string) => api.post<PubdomResult>('/api/admin/pubdom/zone', { file, content, base }),
   pubdomZoneDelete: (file: string) => api.post<PubdomResult>('/api/admin/pubdom/zone/delete', { file }),
