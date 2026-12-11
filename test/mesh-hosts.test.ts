@@ -1,0 +1,39 @@
+// The names a browser may use for this node over the mesh: only those that cannot point at another node first.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { meshHostAllowed } from '../server/access.ts';
+import { hostMatches, selfHostnames } from '../server/pubdom.ts';
+
+const OWN = { npub: 'npub1k3aerhf3f4ed9mrlu2zcusx3yruvzqyeut0kz5we5xd023jfgl0s8wcl6n', address: 'fd97:1a2b:3c4d::5e6f' };
+const OTHER = 'npub12yu4dny6chzwghtq68ygmkyj7ugz93e403skz3y075mykjsheg7sp0yyzz';
+
+test('its fips0 address and <its npub>.fips, in any case and textual form', () => {
+  for (const h of [`${OWN.npub}.fips`, `${OWN.npub.toUpperCase()}.FIPS`, `${OWN.npub}.fips.`, OWN.address, 'FD97:1A2B:3C4D:0:0:0:0:5E6F', '[fd97:1a2b:3c4d::5e6f]', 'fd97:1a2b:3c4d:0000:0000:0000:0000:5e6f']) {
+    assert.ok(meshHostAllowed(h, OWN), h);
+  }
+});
+
+test('any other .fips name is refused, a hosts-file alias of this node included', () => {
+  // 'home' may well map to this node's npub in its hosts file (or a visitor's): a hosts-sync master can map it to
+  // its own node first, serve a page there, and then map it here.
+  for (const h of ['home.fips', 'wiki.fips', `${OTHER}.fips`, `x.${OWN.npub}.fips`, `${OWN.npub}.fips.evil.com`, `${OWN.npub}`, 'fips']) {
+    assert.ok(!meshHostAllowed(h, OWN), h);
+  }
+});
+
+test('other addresses, a port left on and no identity are refused', () => {
+  for (const h of ['fd97:1a2b:3c4d::5e70', '::1', '127.0.0.1', 'localhost', `${OWN.npub}.fips:8321`, `[${OWN.address}]:8321`, '']) {
+    assert.ok(!meshHostAllowed(h, OWN), h);
+  }
+  assert.ok(!meshHostAllowed(null, OWN));
+  assert.ok(!meshHostAllowed(`${OWN.npub}.fips`, null), 'nothing before the node knows its own identity');
+  assert.ok(!meshHostAllowed('mynode.lan', null, () => true), 'not even a configured name');
+});
+
+test('the public domains it serves itself and the configured names', () => {
+  const served = selfHostnames({ zones: [{ domain: 'example.org', claim_published_at: 1, last_error: null, names: [{ label: 'ui', target: 'self' }, { label: 'shop', target: OTHER }] }] }, OWN.npub);
+  const configured = new Set(['mynode.lan']);
+  const extra = (h: string) => configured.has(h) || hostMatches(h, served);
+  for (const h of ['ui.example.org', 'UI.Example.org.', 'mynode.lan', 'MyNode.LAN']) assert.ok(meshHostAllowed(h, OWN, extra), h);
+  for (const h of ['shop.example.org', 'example.org', 'other.lan', 'home.fips']) assert.ok(!meshHostAllowed(h, OWN, extra), h);
+});

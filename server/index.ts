@@ -41,7 +41,9 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // Hosts a browser may address this API as. Requests whose Host (or Origin, when present) is not in this set
 // are refused: that is what stops DNS-rebinding reads and cross-site writes against a loopback-only UI.
 const WILDCARD_BIND = ['0.0.0.0', '::', '', '*'].includes(HOST);
-const ALLOWED_HOSTS = new Set<string>(['localhost', '127.0.0.1', '::1', ...(WILDCARD_BIND ? [] : [HOST.toLowerCase()]), ...(process.env.FIPS_UI_ALLOWED_HOSTS ?? '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean)]);
+/** The names the operator gave (FIPS_UI_ALLOWED_HOSTS); the mesh listener accepts them too. */
+const CONFIGURED_HOSTS = new Set<string>((process.env.FIPS_UI_ALLOWED_HOSTS ?? '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean));
+const ALLOWED_HOSTS = new Set<string>(['localhost', '127.0.0.1', '::1', ...(WILDCARD_BIND ? [] : [HOST.toLowerCase()]), ...CONFIGURED_HOSTS]);
 const HOST_CHECK = !WILDCARD_BIND || ALLOWED_HOSTS.size > 3; // a wildcard bind without an allow-list cannot know its names
 const STATIC_DIR = process.env.FIPS_UI_STATIC ?? path.join(ROOT, 'web', 'dist');
 const UI_VERSION = uiVersion(ROOT);
@@ -84,18 +86,18 @@ function hostnameOf(value: string | undefined, isUrl = false): string | null {
  * be JSON, which HTML forms cannot produce and cross-origin fetches cannot send without a CORS preflight.
  */
 function browserChecks(req: Req, method: string, via: 'local' | 'mesh'): string | null {
-  // On the mesh listener the names are this node's fips0 address, .fips names and the public domains it serves
-  // itself (MeshAccess.hostAllowed); locally the configured set.
+  // On the mesh listener the names are this node's fips0 address, <its npub>.fips, the public domains it serves
+  // itself and FIPS_UI_ALLOWED_HOSTS (meshHostAllowed in server/access.ts); locally the configured set.
   const hostOk = (h: string | null) => (via === 'mesh' ? mesh.hostAllowed(h) : !!h && ALLOWED_HOSTS.has(h));
   if (via === 'mesh' || HOST_CHECK) {
     const host = hostnameOf(req.headers.host);
-    if (!hostOk(host)) return `host '${req.headers.host ?? ''}' is not allowed${via === 'local' ? ' (set FIPS_UI_ALLOWED_HOSTS)' : ''}`;
+    if (!hostOk(host)) return `host '${req.headers.host ?? ''}' is not allowed${via === 'local' ? ' (set FIPS_UI_ALLOWED_HOSTS)' : ` over the mesh: use ${mesh.status().npub}.fips or this node's fips0 address`}`;
   }
   if (method === 'GET' || method === 'HEAD') return null;
   const origin = req.headers.origin;
   if (origin && origin !== 'null') {
     if (via === 'mesh') {
-      // Several names are valid Hosts (address, <npub>.fips, hosts-file aliases), so Origin must be exactly this
+      // Several names are valid Hosts (address, <npub>.fips, public domains), so Origin must be exactly this
       // request's own origin (same host and port): a page served by another mesh node cannot post here.
       let same = false;
       try { same = new URL(origin).host.toLowerCase() === String(req.headers.host ?? '').toLowerCase(); } catch { /* invalid origin */ }
@@ -823,8 +825,9 @@ async function denyMesh(req: Req, res: Res, reason?: string): Promise<void> {
 }
 
 const mesh = new MeshAccess((req, res) => { handle(req, res, 'mesh').catch((e) => errToResponse(res, e)); });
-// Under a public domain this node serves itself (fips-pub-domains): those names are this node's too.
-mesh.extraHostAllowed = (h) => hostMatches(h, servedHostnames());
+// Under a public domain this node serves itself (fips-pub-domains), and under the names the operator configured:
+// those names are this node's too.
+mesh.extraHostAllowed = (h) => CONFIGURED_HOSTS.has(h) || hostMatches(h, servedHostnames());
 // Zones may name this node by its npub, which the mesh listener reports as soon as it knows it.
 mesh.onOwnNpub = (npub) => setServedOwnNpub(npub);
 if (!SELFTEST) watchServedHostnames();

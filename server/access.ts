@@ -114,6 +114,25 @@ export function validateAccess(input: unknown): AccessConfig {
   return { enabled: x.enabled, port, allowed };
 }
 
+/**
+ * Whether a browser over the mesh may address this node as `hostname` (lowercase, without port or brackets): only
+ * by names that cannot be made to point at another node first. Those are its fips0 address and `<its npub>.fips`,
+ * which every visitor's daemon derives from the key (fips refuses hosts-file names that start with npub1), and
+ * what `extra` accepts (the public domains this node serves itself, whose claim only this node can publish, and
+ * the names the operator configured). A hosts-file name is not one of them, even one that maps to this node:
+ * whoever writes a visitor's hosts file (a hosts-sync master, whose entries win over the visitor's own) can map it
+ * to their own node, serve a page under it, then map it here, and that page's requests would arrive here with a
+ * matching Host and Origin (DNS rebinding).
+ */
+export function meshHostAllowed(hostname: string | null, own: { address: string; npub: string } | null, extra: (hostname: string) => boolean = () => false): boolean {
+  if (!hostname || !own) return false;
+  const h = hostname.toLowerCase().replace(/\.$/, '');
+  if (h === `${own.npub.toLowerCase()}.fips`) return true;
+  const e = expand6(h);
+  if (e && e === expand6(own.address)) return true;
+  return extra(h);
+}
+
 export interface MeshStatus { listening: boolean; address: string | null; npub: string | null; port: number; guard: { active: boolean; ports: number[]; error?: string }; error?: string }
 
 type Entry = AccessEntry & { address: string };
@@ -284,22 +303,16 @@ export class MeshAccess {
     }
   }
 
-  /** Further names of this node (the public domains it serves, server/pubdom.ts), set by server/index.ts. */
+  /**
+   * Further names of this node, set by server/index.ts: the public domains it serves itself (server/pubdom.ts) and
+   * the names in FIPS_UI_ALLOWED_HOSTS.
+   */
   extraHostAllowed: (hostname: string) => boolean = () => false;
   /** Told whenever this node's npub becomes known or changes (server/index.ts passes it to server/pubdom.ts). */
   onOwnNpub: (npub: string) => void = () => {};
 
-  /** Names a browser may use for this node over the mesh: its fips0 address, any <name>.fips, or extraHostAllowed's. */
-  hostAllowed(hostname: string | null): boolean {
-    if (!hostname || !this.own) return false;
-    if (this.extraHostAllowed(hostname)) return true;
-    // Any <name>.fips: the visitor may call this node by a name from their own hosts file. Such names are resolved
-    // by the visitor's FIPS daemon from npubs or its own hosts file, never by public DNS, so a web page elsewhere
-    // cannot rebind one to this node; cross-origin writes still need the exact Origin.
-    if (hostname.endsWith('.fips')) return /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.fips$/.test(hostname);
-    const e = expand6(hostname);
-    return !!e && e === expand6(this.own.address);
-  }
+  /** Names a browser may use for this node over the mesh (meshHostAllowed). */
+  hostAllowed(hostname: string | null): boolean { return meshHostAllowed(hostname, this.own, this.extraHostAllowed); }
 
   /** Called after every successful load or save, inside the queue (keeps the firewall rule in step). */
   onChange: (cfg: AccessConfig) => Promise<unknown> = async () => {};

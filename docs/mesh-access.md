@@ -61,9 +61,9 @@ access stops admitting anyone.
 An npub is a node, not a person: **everything that leaves the listed node under its npub gets its role**,
 including every local user of that node and, if it runs `fips-gateway`, every LAN client behind it. List
 only nodes whose users you would all trust with that role. This node's own npub cannot be listed (any local
-user could use it to get around `FIPS_UI_TOKEN`). Browsers must address the node by its fips0 address,
-`<its npub>.fips`, or a name that this node's own `/etc/fips/hosts` maps to its npub (a name that only exists
-in the visiting node's hosts file is refused; use the npub name or the address).
+user could use it to get around `FIPS_UI_TOKEN`). Browsers must address the node by its fips0 address or
+`<its npub>.fips` (or a public domain it serves itself, or a name in `FIPS_UI_ALLOWED_HOSTS`); a hosts-file
+name such as `home.fips` is refused, even one that maps to this node ([below](#configuration)).
 
 The local listener (loopback) is always superadmin (admin everywhere, and the Node manager page). Mesh access requires helper v5 (`sudo ./deploy/setup-local.sh`). `FIPS_UI_TOKEN`, when set, is required on the local
 listener only; over the mesh the npub is the credential.
@@ -77,14 +77,21 @@ Managed on **Access → Web UI over the mesh** (admins only) and stored in
 { "enabled": true, "port": 8321, "allowed": [ { "npub": "npub1…", "label": "laptop", "role": "admin" } ] }
 ```
 
-Browsers may address the mesh listener by this node's fips0 address or any `<name>.fips` name, including a
-name from the visitor's own hosts file (`.fips` names are resolved by the visitor's FIPS daemon, never by
-public DNS, so they cannot be rebound to this node). It also accepts the public domain names this node serves
-itself with fips-pub-domains: the names its domain server answers with this node (target `self`: the domain,
+Browsers may address the mesh listener by this node's fips0 address or `<its npub>.fips`, which every
+visitor's FIPS daemon derives from the node's key (a hosts file cannot hold a name that starts with `npub1`,
+so none can stand in for it). Other `.fips` names are refused, a hosts-file name included,
+even one that maps to this node: a name from a hosts file means whatever the visitor's file says at the moment,
+and whoever writes that file can change it. A hosts-sync master, whose entries win over the follower's own, can
+map `wiki` to its own node, serve a page at `wiki.fips:8321`, and then map `wiki` to this node; the page's
+requests would then reach this node under the visitor's npub, with a `Host` and `Origin` that match each other
+(DNS rebinding). The names in `FIPS_UI_ALLOWED_HOSTS` ([configuration.md](configuration.md)) are accepted
+too. List a hosts-file name there only if you trust everyone who writes the visitors' hosts files: whoever can
+remap it can do the above with it. The listener also accepts the public domain names this node serves itself
+with fips-pub-domains: the names its domain server answers with this node (target `self`: the domain,
 a label, or what a `*` entry covers, by the server's own lookup rule), for zones whose claim is published without
 an error, read from the
 server's zones every 15 seconds. A visitor's resolver binds
 such a name to a node only when that node published the claim, so they cannot be pointed here by anyone else;
 names in the zones that point to other nodes are not accepted ([public-domains.md](public-domains.md#reaching-this-dashboard-under-a-public-domain)).
-Other `Host` values, such as a bare name without `.fips`, are refused, and the browser shows the reason; cross-origin writes need the request's exact `Origin`. Someone who is not on the list gets a page that tells
+Other `Host` values are refused, and the browser shows the reason and the name to use; cross-origin writes need the request's exact `Origin`. Someone who is not on the list gets a page that tells
 them their own npub, so they can send it to you.
