@@ -178,15 +178,18 @@ through the helper (v20), every 30 seconds while it is open:
 - With `ACCESS=paid`, a **Selling access** card: the payment service's page, whether it answers, and why
   not; the wallet at each mint (what it holds, what is under way, what was sold and paid out, which
   payments the mint takes, and whether it is full at `WALLET_CAP`), with what `WALLET_CAP`, `SWEEP_TO` and
-  `SWEEP_ABOVE` say; the packages (what is left, used, until when, and their members), a package sold by
-  time showing no limit of bytes; and the newest 50 orders, with their buyers' addresses.
+  `SWEEP_ABOVE` say; the newest 100 packages (live, used-up, over or revoked: what is left, used, until
+  when, and their members), a package sold by time showing no limit of bytes; and the newest 50 orders,
+  with their buyers' addresses.
 
 Nothing there changes anything. Taking money out of the wallet (`fips-exit wallet token`, `pay`, `sweep`)
 is done from a shell, as fips-exit's [Selling access](https://github.com/fr34aky/fips-exit/blob/main/docs/selling-access.md)
 describes. Each report is shown whole or not at all: one that fips-exit could not give (the payment
 service not answering, say) or that is not as fips-exit 0.12.0 says it is shown as an error, and the
-others still are. Overlapping reads share one run of the helper. With an older fips-exit or helper the
-card says which to update.
+others still are. Overlapping reads share one run of the helper, and a reading at most 10 seconds old is
+not run again. The server answers within 8 seconds, as a manager's proxy waits 10: a slower reading goes
+on by itself, and the page shows the last one meanwhile, saying from when once it is two minutes old or
+a reading failed. With an older fips-exit or helper the page says which to update.
 
 ![Selling access: the payment service, the wallet, the packages and the orders](screenshots/exit-node-selling-access.png)
 
@@ -262,8 +265,9 @@ POST /api/admin/exit/config           {set: {KEY: value}, base}   "" removes a k
 POST /api/admin/exit/install          {tag?}
 POST /api/admin/exit/update           {tag?}
 POST /api/admin/service               {unit: "fips-exit" | "fips-exit-payd" | "fips-exit-advert", action}
-GET  /api/admin/exit/report           {paid, at, reports: {status, wallet?, orders?, packages?}}   (admin; helper v20, fips-exit 0.12.0)
-                                      each report {ok: true, value} or {ok: false, error}; wallet, orders and packages with ACCESS=paid
+GET  /api/admin/exit/report           {paid, at, age, reports: {status, wallet?, orders?, packages?}} | {reading: true}   (admin; helper v20, fips-exit 0.12.0)
+                                      each report {ok: true, value} or {ok: false, error}; wallet, orders and packages with ACCESS=paid;
+                                      orders and packages the first 500 (newest first) with their total; answered within 8 s
 ```
 
 The reads are open to every role, except the releases, which are a request to GitHub, and the settings'

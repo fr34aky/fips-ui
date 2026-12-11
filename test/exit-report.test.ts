@@ -6,7 +6,8 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { EXIT_REPORT_NAMES, parseExitReport, scriptTakesJson, type ExitReportName } from '../server/exit.ts';
 
-// What fips-exit 0.12.0's read commands say with --json, as its own tests hold them to (test/test_advert.py).
+// What fips-exit 0.12.0's read commands say with --json, as its own tests hold them to (test/test_advert.py), with the
+// payment service's own words (payd: a package is live, used-up, over or revoked; an order open, paid, more or ended).
 const STATUS = {
   daemon: true, table: true, clients: 2, counts_wanted: true, counting: true,
   tun: { device: 'fipsexit0', from_clients: { packets: 10, bytes: 1000 }, to_clients: { packets: 20, bytes: 3000 } },
@@ -24,10 +25,11 @@ const WALLET = {
 const ORDERS = { orders: [
   { order: 'o0123456789abcdef', state: 'paid', created: 1800000000, buyer: 'fd77::7', offer: '1gb', sat: 1500, paid_sat: 1500, fee_sat: 1, package: 'p0123456789abcdef', mint: 'https://mint.example.org', method: 'cashu' },
   { order: 'o1123456789abcdef', state: 'open', created: 1800000060, buyer: 'npub1abc', offer: 'small', sat: 64, paid_sat: 0, fee_sat: 0, package: null, mint: 'https://mint.example.org', method: 'bolt11' },
+  { order: 'o2123456789abcdef', state: 'more', created: 1800000120, buyer: 'fd77::8', offer: '1gb', sat: 1500, paid_sat: 1500, fee_sat: 0, package: 'p1123456789abcdef', mint: 'https://mint.example.org', method: 'onchain' },
 ] };
 const PACKAGES = { packages: [
-  { package: 'p0123456789abcdef', standing: 'paid', granted: 1000000000, used_in: 300, used_out: 200, until: 1800086400, members: ['fd77::7', 'fd77::8'], label: 'a gift' },
-  { package: 'p1123456789abcdef', standing: 'given', granted: 5000, used_in: 0, used_out: 0, until: null, members: [], label: '' },
+  { package: 'p0123456789abcdef', standing: 'live', granted: 1000000000, used_in: 300, used_out: 200, until: 1800086400, members: ['fd77::7', 'fd77::8'], label: 'a gift' },
+  { package: 'p1123456789abcdef', standing: 'over', granted: 5000, used_in: 0, used_out: 0, until: null, members: [], label: '' },
 ] };
 const ACCOUNTS = { accounts: [{ account: 'p0123456789abcdef', granted: 1000000000, used_in: 300, used_out: 200, until: 1800086400 }] };
 const ALL: Record<ExitReportName, unknown> = { status: STATUS, accounts: ACCOUNTS, wallet: WALLET, orders: ORDERS, packages: PACKAGES };
@@ -49,12 +51,13 @@ test('fips-exit\'s reports are read as it says them', () => {
   assert.deepEqual(r.orders, { ok: true, value: { orders: [
     { order: 'o0123456789abcdef', state: 'paid', created: 1800000000, buyer: 'fd77::7', offer: '1gb', sat: 1500, paidSat: 1500, feeSat: 1, package: 'p0123456789abcdef', mint: 'https://mint.example.org', method: 'cashu' },
     { order: 'o1123456789abcdef', state: 'open', created: 1800000060, buyer: 'npub1abc', offer: 'small', sat: 64, paidSat: 0, feeSat: 0, package: null, mint: 'https://mint.example.org', method: 'bolt11' },
-  ] } });
+    { order: 'o2123456789abcdef', state: 'more', created: 1800000120, buyer: 'fd77::8', offer: '1gb', sat: 1500, paidSat: 1500, feeSat: 0, package: 'p1123456789abcdef', mint: 'https://mint.example.org', method: 'onchain' },
+  ], total: 3 } });
   assert.deepEqual(r.packages, { ok: true, value: { packages: [
-    { package: 'p0123456789abcdef', standing: 'paid', granted: 1000000000, usedIn: 300, usedOut: 200, until: 1800086400, members: ['fd77::7', 'fd77::8'], label: 'a gift' },
-    { package: 'p1123456789abcdef', standing: 'given', granted: 5000, usedIn: 0, usedOut: 0, until: null, members: [], label: '' },
-  ] } });
-  assert.deepEqual(r.accounts, { ok: true, value: { accounts: [{ account: 'p0123456789abcdef', granted: 1000000000, usedIn: 300, usedOut: 200, until: 1800086400 }] } });
+    { package: 'p0123456789abcdef', standing: 'live', granted: 1000000000, usedIn: 300, usedOut: 200, until: 1800086400, members: ['fd77::7', 'fd77::8'], label: 'a gift' },
+    { package: 'p1123456789abcdef', standing: 'over', granted: 5000, usedIn: 0, usedOut: 0, until: null, members: [], label: '' },
+  ], total: 2 } });
+  assert.deepEqual(r.accounts, { ok: true, value: { accounts: [{ account: 'p0123456789abcdef', granted: 1000000000, usedIn: 300, usedOut: 200, until: 1800086400 }], total: 1 } });
   // An allow-list exit: no payment service, and the status says so.
   const plain = parseExitReport(answer({ status: { ...STATUS, access: 'allow-list', paid: null, counting: false, counts: null } }), ['status']);
   assert.equal(plain.status!.ok && plain.status!.value.paid, null);
@@ -84,6 +87,14 @@ test('a report not as fips-exit says it is not shown at all, and the others stil
   assert.deepEqual(parseExitReport(null, ['status']).status, { ok: false, error: 'the helper said nothing of it' });
 });
 
+test('a list the helper cut says how many there were, and no fewer than it holds', () => {
+  const cut = (total: unknown) => parseExitReport({ ok: true, reports: { packages: { ok: true, value: PACKAGES, total } } }, ['packages']).packages!;
+  const whole = parseExitReport(answer({ packages: PACKAGES }), ['packages']).packages!;
+  assert.ok(whole.ok);
+  assert.deepEqual(cut(5000), { ok: true, value: { packages: whole.value.packages, total: 5000 } });
+  for (const total of [1, 2.5, -3, '5000', null]) assert.equal(cut(total).ok, false, String(total));
+});
+
 test('only a script whose read commands take --json is asked', () => {
   assert.equal(scriptTakesJson('def cmd_status(as_json=False):\n'), true);
   assert.equal(scriptTakesJson('def cmd_status():\n    OPERATOR_LIST_D = 1\n'), false);
@@ -99,6 +110,7 @@ case "$1 $2" in
   "status --json") echo '${JSON.stringify(STATUS)}' ;;
   "wallet --json") echo "fips-exit: the payment service does not answer on /run/fips-exit-payd/admin.sock" >&2; exit 1 ;;
   "orders --json") echo 'not json' ;;
+  "packages --json") python3 -c 'import json; print(json.dumps({"packages": [${JSON.stringify(PACKAGES.packages[0])} | {"package": f"p{i:016x}"} for i in range(600)]}))' ;;
   *) echo "what: $*" >&2; exit 2 ;;
 esac
 `, { mode: 0o755 });
@@ -112,7 +124,11 @@ esac
     assert.equal(read.status!.ok, true);
     assert.deepEqual(read.wallet, { ok: false, error: 'the payment service does not answer on /run/fips-exit-payd/admin.sock' });
     assert.deepEqual(read.orders, { ok: false, error: 'fips-exit orders --json did not answer with JSON' });
-    assert.deepEqual(read.packages, { ok: false, error: 'what: packages --json' });
+    // Every package there has been: the first 500 are passed on, and how many there were.
+    assert.equal(read.packages!.ok && read.packages!.value.packages.length, 500);
+    assert.equal(read.packages!.ok && read.packages!.value.total, 600);
+    assert.equal(read.packages!.ok && read.packages!.value.packages[499].package, `p${(499).toString(16).padStart(16, '0')}`);
+    assert.deepEqual(helper('accounts').stdout.trim(), JSON.stringify({ ok: true, reports: { accounts: { ok: false, error: 'what: accounts --json' } } }));
     // Nothing else is run as root: no other word, none twice, at least one.
     for (const args of [['status', 'status'], ['status;id'], ['list'], ['--json'], []]) {
       const bad = helper(...args);

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Check, Copy, Plus, RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
 import { Card, Chip, ConfirmDialog, Copyable, copyText, Empty, ErrorNote, KV, Skeleton, StatusChip, useToast } from '../components/ui';
-import { adminApi, withResult, EXIT_HELPER_VERSION, EXIT_MANAGE_HELPER_VERSION, EXIT_MDNS_HELPER_VERSION, EXIT_OPERATOR_HELPER_VERSION, EXIT_REPORT_HELPER_VERSION, helperInstallCommand, type AdvertRun, type ExitConfigResult, type ExitInstallResult, type ExitResult, type ExitSetting, type ExitState, type ExitUnit } from '../lib/admin';
+import { adminApi, withResult, EXIT_HELPER_VERSION, EXIT_MANAGE_HELPER_VERSION, EXIT_MDNS_HELPER_VERSION, EXIT_OPERATOR_HELPER_VERSION, EXIT_REPORT_HELPER_VERSION, EXIT_REPORT_SINCE, helperInstallCommand, type AdvertRun, type ExitConfigResult, type ExitInstallResult, type ExitResult, type ExitSetting, type ExitState, type ExitUnit } from '../lib/admin';
 import type { PubdomReleases as Releases } from '../lib/types';
 import { api, usePoll } from '../lib/api';
 import { fmtAgo, fmtBytes, fmtTime, shortKey } from '../lib/format';
@@ -23,10 +23,15 @@ export function ExitNode({ readOnly, nodeManagement }: { readOnly: boolean; node
   const manageOk = !!helper?.managementCapable && (helper.version ?? 0) >= EXIT_MANAGE_HELPER_VERSION;
   // What the exit does, as fips-exit's read commands say it (helper v20, fips-exit 0.12.0): admins only, as it runs
   // as root and says what the exit sells and holds.
-  const reportOn = admin && !!st.data?.installed && !!helper?.managementCapable && (helper.version ?? 0) >= EXIT_REPORT_HELPER_VERSION;
+  // Not asked of a fips-exit known to be older than 0.12.0 (the server would refuse it every 30 seconds).
+  const reportHelperOld = !!helper?.managementCapable && (helper.version ?? 0) < EXIT_REPORT_HELPER_VERSION;
+  const reportExitOld = !!st.data?.version && cmpVersion(st.data.version, EXIT_REPORT_SINCE) < 0;
+  const reportOn = admin && !!st.data?.installed && !!helper?.managementCapable && !reportHelperOld && !reportExitOld;
   const report = usePoll(() => (reportOn ? adminApi.exitReport() : Promise.resolve(null)), [reportOn], 30000);
   const said = report.data?.reports.status;
   const exitStatus = said?.ok ? said.value : null;
+  // A reading that failed since, or an old one the server answered while a new one is slow, is not shown as now.
+  const reportStale = !!report.data && (!!report.error || report.data.age > 120_000);
   const [who, setWho] = useState('');
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
@@ -86,8 +91,16 @@ export function ExitNode({ readOnly, nodeManagement }: { readOnly: boolean; node
   const active = s.unit?.active === 'active';
   // Each client's count, by its address however it is written: fips-exitd says it in the canonical form, and the list
   // may hold another (leading zeros, uncompressed).
-  const counted = exitStatus?.counting && exitStatus.counts ? new Map(exitStatus.counts.map((n) => [canonical(n.address), n])) : null;
+  const counted = !reportStale && exitStatus?.counting && exitStatus.counts ? new Map(exitStatus.counts.map((n) => [canonical(n.address), n])) : null;
   const paid = admin && s.config.values.ACCESS === 'paid';
+  // What the exit has carried since fips-exitd started, or why it is not said.
+  const carried: ReactNode = exitStatus?.tun
+    ? <span title={`${exitStatus.tun.fromClients.packets} packets from clients, ${exitStatus.tun.toClients.packets} to them, since fips-exitd started`}>{fmtBytes(exitStatus.tun.fromClients.bytes)} from clients, {fmtBytes(exitStatus.tun.toClients.bytes)} to them{reportStale && <span className="block text-xs text-warn">as of {fmtTime(report.data!.at)}{report.error && `: the last reading failed (${report.error})`}</span>}</span>
+    : reportOn && said && !said.ok ? <span className="text-xs text-warn">{said.error}</span>
+    : reportOn && !report.data && report.error ? <span className="text-xs text-warn">{report.error}</span>
+    : admin && reportHelperOld ? <span className="text-xs text-ink-3">said by helper v{EXIT_REPORT_HELPER_VERSION}: <code>{helperInstallCommand(helper!.serviceManager)}</code></span>
+    : admin && reportExitOld ? <span className="text-xs text-ink-3">said by fips-exit {EXIT_REPORT_SINCE} on: update it, below</span>
+    : null;
   const canChange = admin && helperOk;
   const nameOk = !name.trim() || /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/.test(name.trim());
   return (
@@ -104,8 +117,7 @@ export function ExitNode({ readOnly, nodeManagement }: { readOnly: boolean; node
             ['fips-exit', s.unit ? <StatusChip value={s.unit.active} /> : <Chip tone="neutral">not a systemd unit</Chip>],
             ['At boot', s.unit ? <span>{s.unit.enabled}</span> : '–'],
             ['Clients', <span>{s.clients.filter((c) => c.served).length}</span>],
-            ...(exitStatus?.tun ? [['Carried', <span title={`${exitStatus.tun.fromClients.packets} packets from clients, ${exitStatus.tun.toClients.packets} to them, since fips-exitd started`}>{fmtBytes(exitStatus.tun.fromClients.bytes)} from clients, {fmtBytes(exitStatus.tun.toClients.bytes)} to them</span>] as [string, ReactNode]] : []),
-            ...(reportOn && said && !said.ok ? [['Carried', <span className="text-xs text-warn">{said.error}</span>] as [string, ReactNode]] : []),
+            ...(carried ? [['Carried', carried] as [string, ReactNode]] : []),
             ['Client list', <span className="mono text-xs">{s.clientsFile}</span>],
           ]} />
           {canChange && s.unit && (
@@ -153,8 +165,9 @@ export function ExitNode({ readOnly, nodeManagement }: { readOnly: boolean; node
       </div>
       <p className="text-xs text-ink-3 max-w-3xl">On a fips2go phone the npub to allow is shown under Overview → Internet route → This phone; the phone then adds this node's npub as its exit node. A change here applies at once, without restarting anything.{exitStatus?.countsWanted && !exitStatus.counting && ' CLIENT_COUNTS is on, but fips-exitd started without it: restart fips-exit to count what each client moves.'}</p>
 
-      {paid && <SellingAccess result={report.data} error={report.error} note={!status.data ? undefined : !helper?.managementCapable ? <ErrorNote>Reading what the exit sells needs the privileged helper: {helper?.error ?? 'it is not available'}.</ErrorNote>
-        : (helper.version ?? 0) < EXIT_REPORT_HELPER_VERSION ? <ErrorNote>Reading what the exit sells needs helper v{EXIT_REPORT_HELPER_VERSION} (installed: {helper.version ? `v${helper.version}` : 'none'}). Run <code>{helperInstallCommand(helper.serviceManager)}</code> on the node.</ErrorNote> : undefined} />}
+      {paid && <SellingAccess result={report.data} error={report.error} stale={reportStale} note={!status.data ? undefined : !helper?.managementCapable ? <ErrorNote>Reading what the exit sells needs the privileged helper: {helper?.error ?? 'it is not available'}.</ErrorNote>
+        : reportHelperOld ? <ErrorNote>Reading what the exit sells needs helper v{EXIT_REPORT_HELPER_VERSION} (installed: {helper.version ? `v${helper.version}` : 'none'}). Run <code>{helperInstallCommand(helper.serviceManager)}</code> on the node.</ErrorNote>
+        : reportExitOld ? <ErrorNote>Reading what the exit sells needs fips-exit {EXIT_REPORT_SINCE} or newer (installed: {s.version}): update it under Service.</ErrorNote> : undefined} />}
 
       <LastAdvert run={s.advertRun} error={s.advertRunError ?? null} operatorSet={admin ? s.config.values.OPERATOR ?? '' : null} />
 

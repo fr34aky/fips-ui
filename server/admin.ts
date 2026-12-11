@@ -295,10 +295,24 @@ export function createAdminHandler(opts: AdminOptions) {
 
   /**
    * What the exit does, as fips-exit's read commands say it: `status` on any exit, and with ACCESS=paid the wallet,
-   * the orders and the packages. Reads only, but as root, so admins only (the route is under /api/admin). Polls that
-   * overlap share one run: the payment service may take its 10 seconds to answer each.
+   * the orders and the packages. Reads only, but as root, so admins only (the route is under /api/admin).
+   *
+   * A reading can take longer than a request should wait: four runs of fips-exit, the payment service's 10 seconds
+   * among them, and a manager's proxy gives a GET 10 seconds. So a reading runs on by itself: the route waits up to
+   * REPORT_WAIT_MS for it, and otherwise answers what was read last (`age` says how long ago, by this clock), or
+   * `{reading: true}` before the first. Requests share one reading, and one at most REPORT_FRESH_MS old is answered without another.
    */
-  let reportRun: Promise<Record<string, unknown>> | null = null;
+  const REPORT_WAIT_MS = 8_000;
+  const REPORT_FRESH_MS = 10_000;
+  let reportRun: Promise<void> | null = null;
+  let reportLast: { at: number; result?: Record<string, unknown>; error?: unknown } | null = null;
+  function readReport(): Promise<void> {
+    reportRun ??= exitReport().then(
+      (result) => { reportLast = { at: Date.now(), result }; },
+      (error: unknown) => { reportLast = { at: Date.now(), error }; },
+    ).finally(() => { reportRun = null; });
+    return reportRun;
+  }
   async function exitReport(): Promise<Record<string, unknown>> {
     const h = await helperInfo();
     if (!h.managementCapable) throw new Conflict(h.error ?? 'the privileged helper is not available');
@@ -375,8 +389,13 @@ export function createAdminHandler(opts: AdminOptions) {
         }
         if (sub === '/firewall') { sendJson(res, 200, await firewallStatus()); return true; }
         if (sub === '/exit/report') {
-          reportRun ??= exitReport().finally(() => { reportRun = null; });
-          sendJson(res, 200, await reportRun); return true;
+          if (!reportLast || Date.now() - reportLast.at >= REPORT_FRESH_MS) {
+            await Promise.race([readReport(), new Promise((done) => { setTimeout(done, REPORT_WAIT_MS).unref(); })]);
+          }
+          const last = reportLast;
+          if (!last) { sendJson(res, 200, { reading: true }); return true; }
+          if (last.error !== undefined) throw last.error;
+          sendJson(res, 200, { ...last.result, age: Date.now() - last.at }); return true;
         }
         if (sub === '/address') { sendJson(res, 200, { npub: url.searchParams.get('npub'), address: await meshAddress(url.searchParams.get('npub') ?? '') }); return true; }
         sendJson(res, 404, { error: 'not found' }); return true;

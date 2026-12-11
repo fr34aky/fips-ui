@@ -479,9 +479,13 @@ export interface ExitWalletReport { mints: ExitMint[]; cap: number | null; sweep
 export interface ExitOrder { order: string; state: string; created: number; buyer: string; offer: string; sat: number; paidSat: number; feeSat: number; package: string | null; mint: string; method: string }
 export interface ExitPackage { package: string; standing: string; granted: number; usedIn: number; usedOut: number; until: number | null; members: string[]; label: string }
 export interface ExitAccount { account: string; granted: number; usedIn: number; usedOut: number; until: number | null }
+/** A list as the helper passes it on: the first 500 at most (packages newest first), and how many there were. */
+export interface ExitOrders { orders: ExitOrder[]; total: number }
+export interface ExitPackages { packages: ExitPackage[]; total: number }
+export interface ExitAccounts { accounts: ExitAccount[]; total: number }
 export interface ExitReport {
-  status?: Reported<ExitStatusReport>; accounts?: Reported<{ accounts: ExitAccount[] }>; wallet?: Reported<ExitWalletReport>;
-  orders?: Reported<{ orders: ExitOrder[] }>; packages?: Reported<{ packages: ExitPackage[] }>;
+  status?: Reported<ExitStatusReport>; accounts?: Reported<ExitAccounts>; wallet?: Reported<ExitWalletReport>;
+  orders?: Reported<ExitOrders>; packages?: Reported<ExitPackages>;
 }
 
 /** Not as fips-exit says it: the whole report is refused. */
@@ -497,8 +501,10 @@ const boolOrNull = (v: unknown): boolean | null => (v === null ? null : bool(v))
 const str = (v: unknown, most = 300): string => { const s = text(v, most); if (s === null) throw new Unread(); return s; };
 const strOrNull = (v: unknown, most = 300): string | null => (v === null || v === undefined ? null : str(v, most));
 const traffic = (v: unknown): ExitTraffic => { const o = obj(v); return { packets: n(o.packets), bytes: n(o.bytes) }; };
+/** How many there were, as the helper says it beside a list it cut: at least as many as it passed on. */
+const total = (v: unknown, list: unknown[]): number => { if (v === undefined) return list.length; const t = n(v); if (!Number.isInteger(t) || t < list.length) throw new Unread(); return t; };
 
-const REPORT_PARSERS: { [K in ExitReportName]: (v: unknown) => NonNullable<ExitReport[K]> extends Reported<infer T> ? T : never } = {
+const REPORT_PARSERS: { [K in ExitReportName]: (v: unknown, count: unknown) => NonNullable<ExitReport[K]> extends Reported<infer T> ? T : never } = {
   status: (v) => {
     const o = obj(v);
     const tun = o.tun === null ? null : (() => { const x = obj(o.tun); return { device: str(x.device, 16), fromClients: traffic(x.from_clients), toClients: traffic(x.to_clients) }; })();
@@ -506,14 +512,14 @@ const REPORT_PARSERS: { [K in ExitReportName]: (v: unknown) => NonNullable<ExitR
     const paid = o.paid === null ? null : (() => { const x = obj(o.paid); return { accounts: nOrNull(x.accounts), port: nOrNull(x.port), answering: bool(x.answering), page: strOrNull(x.page, 200), why: strOrNull(x.why) }; })();
     return { daemon: bool(o.daemon), table: bool(o.table), tun, clients: n(o.clients), countsWanted: bool(o.counts_wanted), counting: bool(o.counting), counts, access: str(o.access, 20), paid };
   },
-  accounts: (v) => ({ accounts: arr(obj(v).accounts).map((a) => { const x = obj(a); return { account: str(x.account, 64), granted: n(x.granted), usedIn: n(x.used_in), usedOut: n(x.used_out), until: nOrNull(x.until) }; }) }),
+  accounts: (v, count) => { const list = arr(obj(v).accounts); return { accounts: list.map((a) => { const x = obj(a); return { account: str(x.account, 64), granted: n(x.granted), usedIn: n(x.used_in), usedOut: n(x.used_out), until: nOrNull(x.until) }; }), total: total(count, list) }; },
   wallet: (v) => {
     const o = obj(v);
     const mints = arr(o.mints, 64).map((m) => { const x = obj(m); return { url: str(x.url, 256), state: str(x.state, 16), holds: n(x.holds), underWay: n(x.under_way), sold: n(x.sold), paidOut: n(x.paid_out), invoices: boolOrNull(x.invoices), chain: boolOrNull(x.chain), full: bool(x.full) }; });
     return { mints, cap: nOrNull(o.cap), sweepTo: strOrNull(o.sweep_to, 2048), sweepAbove: nOrNull(o.sweep_above) };
   },
-  orders: (v) => ({ orders: arr(obj(v).orders).map((r) => { const x = obj(r); return { order: str(x.order, 64), state: str(x.state, 16), created: n(x.created), buyer: str(x.buyer, 128), offer: str(x.offer, 64), sat: n(x.sat), paidSat: n(x.paid_sat), feeSat: n(x.fee_sat), package: strOrNull(x.package, 64), mint: str(x.mint, 256), method: str(x.method, 16) }; }) }),
-  packages: (v) => ({ packages: arr(obj(v).packages).map((r) => { const x = obj(r); return { package: str(x.package, 64), standing: str(x.standing, 16), granted: n(x.granted), usedIn: n(x.used_in), usedOut: n(x.used_out), until: nOrNull(x.until), members: arr(x.members, 256).map((m) => str(m, 128)), label: str(x.label, 200) }; }) }),
+  orders: (v, count) => { const list = arr(obj(v).orders); return { orders: list.map((r) => { const x = obj(r); return { order: str(x.order, 64), state: str(x.state, 16), created: n(x.created), buyer: str(x.buyer, 128), offer: str(x.offer, 64), sat: n(x.sat), paidSat: n(x.paid_sat), feeSat: n(x.fee_sat), package: strOrNull(x.package, 64), mint: str(x.mint, 256), method: str(x.method, 16) }; }), total: total(count, list) }; },
+  packages: (v, count) => { const list = arr(obj(v).packages); return { packages: list.map((r) => { const x = obj(r); return { package: str(x.package, 64), standing: str(x.standing, 16), granted: n(x.granted), usedIn: n(x.used_in), usedOut: n(x.used_out), until: nOrNull(x.until), members: arr(x.members, 256).map((m) => str(m, 128)), label: str(x.label, 200) }; }), total: total(count, list) }; },
 };
 export const EXIT_REPORT_NAMES = Object.keys(REPORT_PARSERS) as ExitReportName[];
 
@@ -527,7 +533,7 @@ export function parseExitReport(answer: unknown, asked: ExitReportName[]): ExitR
     if (!r || typeof r !== 'object') one = { ok: false, error: 'the helper said nothing of it' };
     else if (r.ok !== true) one = { ok: false, error: text(r.error) ?? 'it failed' };
     else {
-      try { one = { ok: true, value: REPORT_PARSERS[name](r.value) }; }
+      try { one = { ok: true, value: REPORT_PARSERS[name](r.value, r.total) }; }
       catch (e) { if (!(e instanceof Unread)) throw e; one = { ok: false, error: `fips-exit ${name} --json said something fips-ui does not read` }; }
     }
     (out as Record<string, Reported<unknown>>)[name] = one;
