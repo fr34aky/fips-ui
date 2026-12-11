@@ -174,7 +174,7 @@ export function Upgrade() {
                 {dryRun ? <p className="chip accent w-fit">Dry run: nothing will be installed.</p> : (
                   <ul className="list-disc pl-5 text-ink-2 grid gap-1">
                     <li>Current binaries are backed up and can be restored from this page.</li>
-                    {restart ? <li>The daemon restarts: peers drop briefly and the spanning tree re-announces.</li> : <li>The service is <b>not</b> restarted; the old version keeps running until you restart it.</li>}
+                    {restart ? <li>The daemon restarts: peers drop briefly and the spanning tree re-announces. If the new version does not answer within two minutes, the backup is put back and the service restarted again.</li> : <li>The service is <b>not</b> restarted; the old version keeps running until you restart it, and nothing is rolled back by itself.</li>}
                   </ul>
                 )}
               </>
@@ -243,7 +243,7 @@ function ReleaseCard({ st, disabled, onInstall }: { st: UpgradeStatus | null; di
             </div>
           )}
           <div className="flex flex-wrap items-center gap-2 mt-auto pt-1">
-            <button className="btn primary" disabled={disabled || !rel.asset} onClick={() => onInstall(undefined, `Install ${rel.tag}`)}><Download size={15} /> Install {rel.tag}</button>
+            <button className="btn primary" disabled={disabled || !rel.asset || !rel.checksums} title={rel.asset && !rel.checksums ? `${rel.tag} publishes no checksum file, so its artifact cannot be verified; it is not installed from here` : undefined} onClick={() => onInstall(undefined, `Install ${rel.tag}`)}><Download size={15} /> Install {rel.tag}</button>
             <div className="flex items-center gap-1 ml-auto">
               <input className="input h-[34px] w-32 text-xs mono" placeholder="other tag, e.g. v0.5.0" value={custom} onChange={(e) => setCustom(e.target.value)} />
               <button className="btn" disabled={disabled || !custom.trim()} onClick={() => onInstall(custom.trim(), `Install ${custom.trim()}`)}>Install</button>
@@ -401,6 +401,7 @@ function JobPanel({ job, log, onCancel, onDismiss }: { job: JobSummary; log: { s
               {job.result.stagedVersion && <div>staged: <span className="mono">{job.result.stagedVersion}</span></div>}
               {job.result.runningVersion && <div>running: <span className="mono">{job.result.runningVersion}</span></div>}
               {job.result.backupId && <div>backup: <span className="mono">{job.result.backupId}</span></div>}
+              {job.result.rolledBack && <div className={job.result.rolledBack.ok ? 'text-warn' : 'text-crit'}>{job.result.rolledBack.ok ? 'rolled back by itself: the previous version runs again' : 'the automatic rollback failed too'}</div>}
             </li>
           )}
           {job.result?.config && <li className="mt-2 px-2"><ConfigOutcome c={job.result.config} /></li>}

@@ -23,6 +23,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the `fips-exit-pay operator` command that makes a list that does, for the
   organization to sign.
 
+### Fixed
+
+- Upgrade: a new fips that does not come back after the restart is rolled
+  back by itself. When the daemon does not answer within 120 seconds, or
+  another version answers, the job puts back the backup it took, restarts
+  the service and waits for the previous version to answer; a restart that
+  fails, where the daemon ran before and none answers afterwards, is rolled
+  back the same way.
+  Until now the job only failed, and a node upgraded from a Node manager
+  stayed off the mesh, where nothing could reach it to roll it back. The job
+  says how the rollback went and, where it failed too, the command to run on
+  the node. Nothing is rolled back without a restart or in a dry run.
+- Helper v20: `install` and `rollback` check every binary before they
+  replace any, so one that does not run (a `fips-gateway`, say) no longer
+  leaves a mix of old and new binaries. Run `sudo ./deploy/setup-local.sh`
+  to install it.
+
+### Security
+
+- Upgrade: a release that publishes no checksum file for this system is
+  refused, before anything is downloaded, and the page's Install button for
+  it is off. It was installed unverified, while every other install fips-ui
+  makes (fresh fips installs, fips-pub-domains, fips-exit) already refused
+  one.
+
 ## [0.20.0] - 2026-12-11
 
 ### Removed

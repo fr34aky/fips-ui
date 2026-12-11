@@ -5,12 +5,32 @@ from one of two sources and restarts the daemon:
 
 | Source | What happens |
 | ------ | ------------ |
-| **Stable release** | Downloads the GitHub release artifact for this OS/arch, verifies its SHA-256 against the release's `checksums-<os>.txt`, stages the binaries (Linux tar.gz, Windows zip) or the installer package (macOS/FreeBSD `.pkg`). |
+| **Stable release** | Downloads the GitHub release artifact for this OS/arch, verifies its SHA-256 against the release's `checksums-<os>.txt`, stages the binaries (Linux tar.gz, Windows zip) or the installer package (macOS/FreeBSD `.pkg`). A release that publishes no `checksums-<os>.txt` is refused before anything is downloaded, as fresh installs are: install such a release by hand if you trust it. |
 | **Development build (master)** | Clones/fetches `https://github.com/jmcorgan/fips`, checks out `origin/master` (or any tag/branch/sha you type), runs `cargo build --release --locked`, stages the resulting binaries. |
 
 In both cases the current binaries are backed up first (last 10 kept) and can be
 restored from the **Backups** table. After the restart the page waits for the
 control socket to answer and confirms the running version matches what was staged.
+
+### When the new version does not come back
+
+If the new daemon does not answer on the control socket within 120 seconds, or another version answers, the
+job rolls back by itself: the helper's `rollback` puts back the backup this upgrade took (first keeping the
+new binaries as a backup of their own), restarts the service, and the job waits again, up to 120 seconds, for
+the previous version to answer. A restart the helper reports as failed is rolled back the same way when the
+daemon ran before the upgrade and none answers afterwards; with the old daemon still running, or none running
+before, it is only reported. A node that drops off the mesh after an upgrade could not be reached to roll it
+back otherwise, from its own page or from a Node manager.
+
+The job ends as failed either way, and says how the rollback went: its step, **Roll back to backup …**, its
+error, and `result.rolledBack` (`{backupId, ok, error?}`) in the API. When the rollback fails too, the job's
+error names the command to run on the node, `sudo /usr/local/libexec/fips-ui-helper rollback <backup-id>`. The
+fips.yaml step is skipped: it only runs after a confirmed restart.
+
+Nothing is rolled back without a restart (the option off: nothing confirms the new version, which runs from
+the next restart on; roll back from **Backups** if it does not come up then) or in a dry run, which installs
+nothing. With a `.pkg` (macOS, FreeBSD, pfSense) the rollback, like one from **Backups**, puts back the
+binaries only: the package database keeps the new version until the next package install.
 
 ## A machine without fips
 
@@ -83,8 +103,11 @@ binaries in the install dir — that is inherent to upgrading. Keep the UI on
 loopback or behind authentication, and keep the sudoers rule to one user.
 
 Helper verbs: `check`, `install <stagedir> [--no-restart]`, `rollback <id>`,
-`restart`, `list-backups`. The helper refuses symlinks, checks that every staged
-binary executes, backs up before every swap and keeps the last 10 backups.
+`restart`, `list-backups`. The helper refuses symlinks, backs up before every swap
+and keeps the last 10 backups. Since v20, `install` and `rollback` copy every binary
+next to its target and check that each copy executes before replacing any, so a bad
+one (a `fips-gateway` that does not run, say) leaves the old set in place rather than
+a mix of old and new binaries.
 
 ## Missing build tools
 
