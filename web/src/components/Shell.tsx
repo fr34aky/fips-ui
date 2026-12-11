@@ -4,6 +4,8 @@ import type { ConnState } from '../lib/api';
 import { hashFor } from '../lib/route';
 import { isAdmin, type Principal } from '../lib/types';
 import { useUiUpdate } from '../lib/uiUpdate';
+import { GITHUB } from '../lib/links';
+import { RemoteLink } from './ui';
 
 export type ViewId = 'overview' | 'peers' | 'topology' | 'metrics' | 'network' | 'internals' | 'logs' | 'diagnostics' | 'access' | 'gateway' | 'exit' | 'pubdom' | 'upgrade' | 'config' | 'firewall' | 'security' | 'fleet';
 
@@ -109,5 +111,6 @@ export function Shell({ view, onNav, conn, nodeName, version, uiVersion, princip
 function UiUpdateBadge({ admin }: { admin: boolean }) {
   const u = useUiUpdate();
   if (!u?.newer || !u.latest) return null;
-  return <a className="chip accent" href={admin ? hashFor('upgrade') : u.latest.url} target={admin ? undefined : '_blank'} rel="noreferrer" title={admin ? 'Update fips-ui from the Upgrade page' : 'Release notes'}>v{u.latest.version} available</a>;
+  if (!admin) return <RemoteLink className="chip accent" href={u.latest.url} hosts={GITHUB} title="Release notes">v{u.latest.version} available</RemoteLink>;
+  return <a className="chip accent" href={hashFor('upgrade')} title="Update fips-ui from the Upgrade page">v{u.latest.version} available</a>;
 }

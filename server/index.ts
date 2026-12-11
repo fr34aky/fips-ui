@@ -11,7 +11,7 @@ import { journal, recentLogs, LOG_SOURCE, type LogLine } from './journal.ts';
 import { LOGS, setDaemonProbe } from './platform.ts';
 import { unitStates, serviceAction, readHosts, hostInfo, unitName, PLATFORM, SERVICES, type ServiceId, type ServiceAction } from './system.ts';
 import { createUpgradeHandler } from './upgrade.ts';
-import { readJsonBody, BodyError, sendJson } from './http.ts';
+import { readJsonBody, BodyError, sendJson, API_HEADERS, BASE_HEADERS } from './http.ts';
 import { createAdminHandler, NPUB_RE, GUARD_HELPER_VERSION, HOSTS_HELPER_VERSION, SECURITY_HELPER_VERSION, meshAddress, type FirewallRule, type HelperInfo } from './admin.ts';
 import { SecurityScanner, SettingsError } from './security.ts';
 import { HOSTS_PATH, HostsError, renderHosts, validateEntries, writeHostsDirect, type HostsFile } from './hosts.ts';
@@ -420,6 +420,8 @@ async function route(req: Req, res: Res) {
   const method = req.method ?? 'GET';
 
   if (!p.startsWith('/api/')) return serveStatic(url, res);
+  // An API answer is data: opened as a page (a link can open one), it runs nothing.
+  for (const [k, v] of Object.entries(API_HEADERS)) res.setHeader(k, v);
 
   const refused = browserChecks(req, method, via);
   if (refused) return json(res, 403, { error: refused });
@@ -758,6 +760,8 @@ async function route(req: Req, res: Res) {
  * FIPS_UI_TOKEN applies), except fd00::/8 sources while mesh access is on, which are refused.
  */
 async function handle(req: Req, res: Res, listener: 'main' | 'mesh'): Promise<void> {
+  // Every answer, the frontend's pages and the refusals included: never sniffed, never framed by another site.
+  for (const [k, v] of Object.entries(BASE_HEADERS)) res.setHeader(k, v);
   const remote = req.socket.remoteAddress;
   // A connection that is already gone reports no address; never attribute that to anyone.
   if (!remote) return denyMesh(req, res, 'unknown peer address');

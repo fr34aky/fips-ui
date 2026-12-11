@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Check, Copy, Plus, RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
-import { Card, Chip, ConfirmDialog, Copyable, copyText, Empty, ErrorNote, KV, Skeleton, StatusChip, useToast } from '../components/ui';
+import { Card, Chip, ConfirmDialog, Copyable, copyText, Empty, ErrorNote, KV, RemoteLink, Skeleton, StatusChip, useToast } from '../components/ui';
 import { adminApi, withResult, EXIT_HELPER_VERSION, EXIT_MANAGE_HELPER_VERSION, EXIT_MDNS_HELPER_VERSION, EXIT_OPERATOR_HELPER_VERSION, helperInstallCommand, type AdvertRun, type ExitConfigResult, type ExitInstallResult, type ExitResult, type ExitSetting, type ExitState, type ExitUnit } from '../lib/admin';
 import type { PubdomReleases as Releases } from '../lib/types';
 import { api, usePoll } from '../lib/api';
 import { fmtAgo, fmtTime, shortKey } from '../lib/format';
+import { GITHUB } from '../lib/links';
 
 /**
  * The exit node (fips-exit): which mesh clients may send their internet traffic out through this node, its
@@ -279,7 +280,7 @@ function Release({ version, releases, admin, canUpdate, onDone, checking, onChec
     <div className="mt-4 pt-3 border-t border-line">
       <KV items={[
         ['Installed', version ? <span className="mono">{version}</span> : <span className="text-ink-3" title="fips-exitd does not say its version: it was built before fips-exit had releases">built from source</span>],
-        ['Newest release', latest ? <span className="flex items-center gap-2 flex-wrap"><a className="mono underline" href={latest.url} target="_blank" rel="noreferrer">{latest.version}</a>{newer ? <Chip tone="accent" dot={false}>{version ? 'newer' : 'release'}</Chip> : <span className="text-xs text-ink-3">up to date</span>}</span>
+        ['Newest release', latest ? <span className="flex items-center gap-2 flex-wrap"><RemoteLink className="mono underline" href={latest.url} hosts={GITHUB}>{latest.version}</RemoteLink>{newer ? <Chip tone="accent" dot={false}>{version ? 'newer' : 'release'}</Chip> : <span className="text-xs text-ink-3">up to date</span>}</span>
           : releases?.error ? <span className="text-xs text-warn">{releases.error}</span> : admin ? <Skeleton className="h-4 w-24" /> : <span className="text-ink-3">—</span>],
       ]} />
       {admin && <div className="flex flex-wrap items-center gap-2 mt-3">

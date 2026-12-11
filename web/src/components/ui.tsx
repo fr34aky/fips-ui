@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode, createContext, useContext, useCallback, useRef } from 'react';
 import { Check, Copy, X, AlertTriangle, Info, CircleCheck, CircleX } from 'lucide-react';
+import { remoteHref } from '../lib/links';
 
 export function Card({ title, actions, children, className = '', pad = true, hint }: { title?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; pad?: boolean; hint?: string }) {
   return (
@@ -88,6 +89,15 @@ export function Copyable({ text, display, className = '', mono = true }: { text:
       </button>
     </span>
   );
+}
+
+/**
+ * A link, in a new tab, to a page elsewhere whose address the server or a managed node gave (a release, a commit).
+ * Shown as plain text when it is not an https: address, or not on `hosts` (lib/links.ts).
+ */
+export function RemoteLink({ href, hosts, className = '', title, children }: { href: unknown; hosts?: readonly string[]; className?: string; title?: string; children: ReactNode }) {
+  const url = remoteHref(href, hosts);
+  return url ? <a className={className} href={url} target="_blank" rel="noreferrer" title={title}>{children}</a> : <span className={className} title={title}>{children}</span>;
 }
 
 export function KV({ items, className = '' }: { items: [ReactNode, ReactNode][]; className?: string }) {

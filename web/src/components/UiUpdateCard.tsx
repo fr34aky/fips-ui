@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ArrowUpCircle, ExternalLink, RefreshCw } from 'lucide-react';
-import { Card, Chip, ConfirmDialog, ErrorNote, useToast } from './ui';
+import { Card, Chip, ConfirmDialog, ErrorNote, RemoteLink, useToast } from './ui';
 import { api, getApiBase } from '../lib/api';
 import { fmtAgo } from '../lib/format';
+import { GITHUB } from '../lib/links';
 import { refreshUiUpdate, useUiUpdate, type UiUpdateJob } from '../lib/uiUpdate';
 
 /** fips-ui itself: the installed and newest release, and updating to it from here. */
@@ -56,7 +57,7 @@ export function UiUpdateCard({ readOnly }: { readOnly: boolean }) {
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <span>Installed <b>v{info.current}</b></span>
           {latest && (info.newer ? <Chip tone="accent">v{latest.version} available</Chip> : <Chip tone="good">up to date</Chip>)}
-          {latest && <a className="text-xs text-ink-3 hover:text-ink inline-flex items-center gap-1" href={latest.url} target="_blank" rel="noreferrer">release notes <ExternalLink size={11} /></a>}
+          {latest && <RemoteLink className="text-xs text-ink-3 hover:text-ink inline-flex items-center gap-1" href={latest.url} hosts={GITHUB}>release notes <ExternalLink size={11} /></RemoteLink>}
           <span className="text-xs text-ink-3 ml-auto">{info.checkedAt ? `checked ${fmtAgo(info.checkedAt)}` : 'not checked yet'}</span>
         </div>
         {info.error && <ErrorNote>{info.error}</ErrorNote>}

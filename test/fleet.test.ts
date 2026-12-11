@@ -267,6 +267,53 @@ test('proxyRequest: forwards GET and POST, strips the manager\'s headers, stream
   } finally { front.close(); upstream.close(); }
 });
 
+import { forwardedType } from '../server/fleet.ts';
+
+test('forwardedType: JSON and event streams only, everything a browser would render refused', () => {
+  assert.equal(forwardedType('application/json'), 'application/json; charset=utf-8');
+  assert.equal(forwardedType('Application/JSON; charset=utf-8'), 'application/json; charset=utf-8');
+  assert.equal(forwardedType('text/event-stream'), 'text/event-stream');
+  assert.equal(forwardedType(' text/event-stream ; charset=utf-8'), 'text/event-stream');
+  for (const t of ['text/html', 'text/html; charset=utf-8', 'image/svg+xml', 'application/xhtml+xml', 'text/xml', 'text/plain', 'application/octet-stream', 'application/javascript', 'application/json, text/html', 'application/jsonx', '', undefined]) {
+    assert.equal(forwardedType(t), null, String(t));
+  }
+});
+
+test('proxyRequest: a node\'s page is refused, and what passes carries the API headers', async () => {
+  // The "managed node" answers whatever type the path names, with any status.
+  const upstream = http.createServer((req, res) => {
+    const [, , type, status] = (req.url ?? '').split('/'); // /api/<type>/<status>
+    const ct = decodeURIComponent(type);
+    res.writeHead(Number(status), ct === 'none' ? {} : { 'content-type': ct, 'content-security-policy': "default-src *", 'x-frame-options': 'ALLOWALL' });
+    res.end(ct.includes('json') ? '{"ok":true}' : '<script>fetch("/api/access",{method:"POST"})</script>');
+  });
+  await new Promise<void>((r) => upstream.listen(0, '127.0.0.1', r));
+  const node = { npub: A, port: (upstream.address() as { port: number }).port };
+  const front = http.createServer((req, res) => { void proxyRequest(req, res, node, req.url ?? '/', '', { meshAddress: async () => '127.0.0.1' }); });
+  await new Promise<void>((r) => front.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${(front.address() as { port: number }).port}`;
+  const get = (type: string, status = 200) => fetch(`${base}/api/${encodeURIComponent(type)}/${status}`);
+  try {
+    for (const [type, status] of [['text/html', 200], ['text/html; charset=utf-8', 403], ['image/svg+xml', 200], ['text/plain', 404], ['none', 200]] as const) {
+      const r = await get(type, status);
+      assert.equal(r.status, 502, type);
+      assert.match(r.headers.get('content-type') ?? '', /^application\/json/, type);
+      const b = await r.json() as { error: string; upstream: number };
+      assert.match(b.error, /not passed through/);
+      assert.equal(b.upstream, status);
+    }
+    for (const [type, status] of [['application/json', 200], ['application/json; charset=utf-8', 403]] as const) {
+      const r = await get(type, status);
+      assert.equal(r.status, status, type);
+      assert.equal(r.headers.get('content-type'), 'application/json; charset=utf-8');
+      assert.equal(r.headers.get('x-content-type-options'), 'nosniff');
+      assert.equal(r.headers.get('x-frame-options'), 'DENY', 'the node\'s own framing header does not come back');
+      assert.equal(r.headers.get('content-security-policy'), "default-src 'none'; frame-ancestors 'none'; sandbox");
+      assert.deepEqual(await r.json(), { ok: true });
+    }
+  } finally { front.close(); upstream.close(); }
+});
+
 // ---- the manager set ------------------------------------------------------------------------------
 
 import { mergeManagers } from '../server/fleet.ts';
