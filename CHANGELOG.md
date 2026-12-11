@@ -23,6 +23,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the `fips-exit-pay operator` command that makes a list that does, for the
   organization to sign.
 
+### Changed
+
+- CI: the actions in `.github/workflows/` are pinned to full commit SHAs, of
+  the versions they ran before (a comment names each version and its date),
+  so a tag moved upstream cannot change what CI runs.
+  `DeterminateSystems/nix-installer-action`, which followed `main`, is pinned
+  to its head of 2026-12-10. Dependabot (`.github/dependabot.yml`) proposes
+  their updates, in one pull request a week.
+
 ## [0.20.0] - 2026-12-11
 
 ### Removed
