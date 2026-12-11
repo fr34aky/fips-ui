@@ -84,18 +84,18 @@ function hostnameOf(value: string | undefined, isUrl = false): string | null {
  * be JSON, which HTML forms cannot produce and cross-origin fetches cannot send without a CORS preflight.
  */
 function browserChecks(req: Req, method: string, via: 'local' | 'mesh'): string | null {
-  // On the mesh listener the names are this node's fips0 address, .fips names and the public domains it serves
-  // itself (MeshAccess.hostAllowed); locally the configured set.
+  // On the mesh listener the names are this node's fips0 address, <its npub>.fips and the public domains it serves
+  // itself (meshHostAllowed in server/access.ts); locally the configured set.
   const hostOk = (h: string | null) => (via === 'mesh' ? mesh.hostAllowed(h) : !!h && ALLOWED_HOSTS.has(h));
   if (via === 'mesh' || HOST_CHECK) {
     const host = hostnameOf(req.headers.host);
-    if (!hostOk(host)) return `host '${req.headers.host ?? ''}' is not allowed${via === 'local' ? ' (set FIPS_UI_ALLOWED_HOSTS)' : ''}`;
+    if (!hostOk(host)) return `host '${req.headers.host ?? ''}' is not allowed${via === 'local' ? ' (set FIPS_UI_ALLOWED_HOSTS)' : ` over the mesh: use ${mesh.status().npub}.fips or this node's fips0 address`}`;
   }
   if (method === 'GET' || method === 'HEAD') return null;
   const origin = req.headers.origin;
   if (origin && origin !== 'null') {
     if (via === 'mesh') {
-      // Several names are valid Hosts (address, <npub>.fips, hosts-file aliases), so Origin must be exactly this
+      // Several names are valid Hosts (address, <npub>.fips, public domains), so Origin must be exactly this
       // request's own origin (same host and port): a page served by another mesh node cannot post here.
       let same = false;
       try { same = new URL(origin).host.toLowerCase() === String(req.headers.host ?? '').toLowerCase(); } catch { /* invalid origin */ }
@@ -827,7 +827,8 @@ async function denyMesh(req: Req, res: Res, reason?: string): Promise<void> {
 }
 
 const mesh = new MeshAccess((req, res) => { handle(req, res, 'mesh').catch((e) => errToResponse(res, e)); });
-// Under a public domain this node serves itself (fips-pub-domains): those names are this node's too.
+// Under a public domain this node serves itself (fips-pub-domains): those names are this node's too. Not
+// FIPS_UI_ALLOWED_HOSTS: a LAN name means what the visitor's resolver says, which its network can rebind.
 mesh.extraHostAllowed = (h) => hostMatches(h, servedHostnames());
 // Zones may name this node by its npub, which the mesh listener reports as soon as it knows it.
 mesh.onOwnNpub = (npub) => setServedOwnNpub(npub);
