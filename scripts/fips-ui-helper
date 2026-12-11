@@ -88,15 +88,8 @@
 #                                     runs (the timer's own unit, started without waiting), so a change to where it
 #                                     is announced applies now and not at the next hourly run; a stopped timer stays
 #                                     stopped. "advert": whether it was started
-#   exit-operator-print [--days N] -> (v17) `fips-exit operator [--days N]` (fips-exit 0.8.0 on): the event in which
-#                                     the operator says they run this exit, for them to sign with their own Nostr
-#                                     key, as "event" (one JSON line); what fips-exit says to a person as "detail".
-#                                     fips-exit's refusal is {"ok":false} with its words
-#   exit-operator-take             <- (v17) the signed event on stdin (64 KiB at most), given to `fips-exit operator -`,
-#                                     which checks it as a client will and keeps it in /etc/fips-exit/operator.json;
-#                                     a refusal (fips-exit's, or no event or too large) is {"ok":false} with its
-#                                     words. Then the advert runs at once
-#                                     if its timer runs, as exit-config-apply --advert does
+#   (v17, fips-ui 0.19.0, also had exit-operator-print and exit-operator-take, for fips-exit 0.8.0's operator; v18
+#   is v16's verbs again, numbered past 17 so that an installed v17 counts as older and 17 keeps one meaning)
 #
 # Environment overrides (also honoured under sudo only if the sudoers rule
 # passes them; the defaults are chosen per OS):
@@ -108,7 +101,7 @@
 set -euo pipefail
 umask 022
 
-HELPER_VERSION=17
+HELPER_VERSION=18
 OS=$(uname -s)
 BINARIES=(fips fipsctl fipstop fips-gateway)
 
@@ -390,8 +383,6 @@ EXIT_UNIT_FILES=(fips-exit.service fips-exit-payd.service fips-exit-advert.servi
 # fips-exitd does not follow (its device is fipsexit0).
 EXIT_KEYS='WAN MESH_IF BLOCK_CIDRS DNS_UPSTREAMS ACCESS CLIENT_COUNTS PRICE_MSAT_PER_GB PACKAGES MINTS PAY_PORT WALLET_CAP SWEEP_TO SWEEP_ABOVE CHANNEL_MINTS ADVERT_RELAYS ADVERT_MDNS ADVERT_NAME ADVERT_ABOUT COUNTRY'
 MAX_EXIT_CONFIG_BYTES=65536
-# fips-exit's own limit on the operator's signed event (OPERATOR_MAX_BYTES in its script).
-MAX_OPERATOR_BYTES=65536
 # Keys whose values never leave this script, matched case-insensitively against the whole key.
 SECRET_KEYS='nsec|control_auth|secret|secret_key|private_key|password|passphrase|token|api_key|auth_token|psk|preshared_key|mnemonic|seed'
 # Test mode only (FIPS_UI_HELPER_TEST=1 is never forwarded by sudo, see deploy/sudoers.d/fips-ui): point the
@@ -2030,52 +2021,6 @@ case "$cmd" in
       systemctl start --no-block fips-exit-advert.service && ran=true
     fi
     printf '{"ok":true,"changed":true,"restarted":[%s],"advert":%s}\n' "$list" "$ran"
-    ;;
-
-  exit-operator-print)
-    # The event is fips-exit's to make: this decides only what reaches it as root, a number of days or nothing.
-    days=""
-    if [[ $# -gt 1 ]]; then
-      [[ $# -eq 3 && "${2:-}" == --days && "${3:-}" =~ ^[1-9][0-9]{0,2}$ ]] || die "usage: exit-operator-print [--days <1 to 366>]"
-      (( 10#$3 <= 366 )) || die "--days is at most 366"
-      days=$3
-    fi
-    script=$EXIT_SBIN/fips-exit
-    [[ -x "$script" ]] || die "fips-exit is not installed here ($script)"
-    errf=$(mktemp); trap 'rm -f "$errf"' EXIT
-    # A refusal of fips-exit's (its key unreadable, say) is an answer, with its words, and not a failure of this.
-    if ! out=$("$script" operator ${days:+--days "$days"} 2>"$errf"); then
-      printf '{"ok":false,"error":%s}\n' "$(json_escape "$(tail -c 2000 "$errf")")"; exit 0
-    fi
-    event=$(printf '%s\n' "$out" | grep -m1 '^{' || true)
-    if [[ -z "$event" ]]; then
-      printf '{"ok":false,"error":%s}\n' "$(json_escape "fips-exit operator printed no event (fips-exit 0.8.0 or newer has it)")"; exit 0
-    fi
-    printf '{"ok":true,"event":%s,"detail":%s}\n' "$(json_escape "$event")" "$(json_escape "$(head -c 2000 "$errf")")"
-    ;;
-
-  exit-operator-take)
-    # fips-exit checks the event and keeps it; this passes it on, bounded, and runs the advert so that it names the
-    # operator now rather than at the next hourly run.
-    take_lock
-    [[ $# -eq 1 ]] || die "exit-operator-take takes the signed event on stdin, and no arguments"
-    script=$EXIT_SBIN/fips-exit
-    [[ -x "$script" ]] || die "fips-exit is not installed here ($script)"
-    tmp=$(mktemp); trap 'rm -f "$tmp"' EXIT
-    # As read_stdin_limited, but an event too large or none at all is a refusal like fips-exit's own.
-    head -c "$(( MAX_OPERATOR_BYTES + 1 ))" > "$tmp"
-    n=$(wc -c < "$tmp" | tr -d ' ')
-    if (( n == 0 || n > MAX_OPERATOR_BYTES )); then
-      printf '{"ok":false,"error":%s}\n' "$(json_escape "$( (( n == 0 )) && echo "no event given" || echo "the event is larger than $MAX_OPERATOR_BYTES bytes")")"; exit 0
-    fi
-    if ! out=$("$script" operator - < "$tmp" 2>&1); then
-      printf '{"ok":false,"error":%s}\n' "$(json_escape "$(printf '%s' "$out" | tail -c 2000)")"; exit 0
-    fi
-    ran=false
-    if [[ "$SM" == systemd ]] && svc_exists fips-exit-advert.timer && svc_active fips-exit-advert.timer; then
-      systemctl start --no-block fips-exit-advert.service && ran=true
-    fi
-    printf '{"ok":true,"detail":%s,"advert":%s}\n' "$(json_escape "$out")" "$ran"
     ;;
 
   pubdom-zone-apply)
