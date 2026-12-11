@@ -27,13 +27,14 @@ test('other addresses, a port left on and no identity are refused', () => {
   }
   assert.ok(!meshHostAllowed(null, OWN));
   assert.ok(!meshHostAllowed(`${OWN.npub}.fips`, null), 'nothing before the node knows its own identity');
-  assert.ok(!meshHostAllowed('mynode.lan', null, () => true), 'not even a configured name');
+  assert.ok(!meshHostAllowed('ui.example.org', null, () => true), 'not even a served domain');
 });
 
-test('the public domains it serves itself and the configured names', () => {
+test('the public domains it serves itself, and no LAN name', () => {
   const served = selfHostnames({ zones: [{ domain: 'example.org', claim_published_at: 1, last_error: null, names: [{ label: 'ui', target: 'self' }, { label: 'shop', target: OTHER }] }] }, OWN.npub);
-  const configured = new Set(['mynode.lan']);
-  const extra = (h: string) => configured.has(h) || hostMatches(h, served);
-  for (const h of ['ui.example.org', 'UI.Example.org.', 'mynode.lan', 'MyNode.LAN']) assert.ok(meshHostAllowed(h, OWN, extra), h);
-  for (const h of ['shop.example.org', 'example.org', 'other.lan', 'home.fips']) assert.ok(!meshHostAllowed(h, OWN, extra), h);
+  // What server/index.ts passes: the served domains only. FIPS_UI_ALLOWED_HOSTS is not used over the mesh: a LAN
+  // name means what the visitor's resolver says, which whoever runs that network can point here after a page.
+  const extra = (h: string) => hostMatches(h, served);
+  for (const h of ['ui.example.org', 'UI.Example.org.']) assert.ok(meshHostAllowed(h, OWN, extra), h);
+  for (const h of ['shop.example.org', 'example.org', 'mynode.lan', 'MyNode.LAN', 'mynode', 'home.fips']) assert.ok(!meshHostAllowed(h, OWN, extra), h);
 });

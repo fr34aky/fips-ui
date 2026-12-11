@@ -118,11 +118,11 @@ export function validateAccess(input: unknown): AccessConfig {
  * Whether a browser over the mesh may address this node as `hostname` (lowercase, without port or brackets): only
  * by names that cannot be made to point at another node first. Those are its fips0 address and `<its npub>.fips`,
  * which every visitor's daemon derives from the key (fips refuses hosts-file names that start with npub1), and
- * what `extra` accepts (the public domains this node serves itself, whose claim only this node can publish, and
- * the names the operator configured). A hosts-file name is not one of them, even one that maps to this node:
- * whoever writes a visitor's hosts file (a hosts-sync master, whose entries win over the visitor's own) can map it
- * to their own node, serve a page under it, then map it here, and that page's requests would arrive here with a
- * matching Host and Origin (DNS rebinding).
+ * what `extra` accepts: the public domains this node serves itself, whose claim only this node can publish. A
+ * hosts-file name is not one of them, even one that maps to this node, and neither is a LAN name. Such a name
+ * means what the visitor's resolver says: whoever writes a visitor's hosts file (a hosts-sync master, whose entries
+ * win over the visitor's own) or runs its network's DNS can point it at their own node, serve a page under it,
+ * then point it here, and that page's requests would arrive here with a matching Host and Origin (DNS rebinding).
  */
 export function meshHostAllowed(hostname: string | null, own: { address: string; npub: string } | null, extra: (hostname: string) => boolean = () => false): boolean {
   if (!hostname || !own) return false;
@@ -303,10 +303,7 @@ export class MeshAccess {
     }
   }
 
-  /**
-   * Further names of this node, set by server/index.ts: the public domains it serves itself (server/pubdom.ts) and
-   * the names in FIPS_UI_ALLOWED_HOSTS.
-   */
+  /** Further names of this node (the public domains it serves, server/pubdom.ts), set by server/index.ts. */
   extraHostAllowed: (hostname: string) => boolean = () => false;
   /** Told whenever this node's npub becomes known or changes (server/index.ts passes it to server/pubdom.ts). */
   onOwnNpub: (npub: string) => void = () => {};

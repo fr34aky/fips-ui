@@ -26,16 +26,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - Web UI over the mesh accepts as `Host` only this node's own names: its
-  fips0 address, `<its npub>.fips`, the public domains it serves itself and
-  `FIPS_UI_ALLOWED_HOSTS`. Since 0.3.0 it accepted any `<name>.fips`, and a
-  hosts-file name means whatever the visitor's file says at the moment. A
-  hosts-sync master, whose entries win over a follower's own, could map
-  `wiki` to its own node, serve a page at `wiki.fips:8321` and then map
-  `wiki` to this node: the page's requests reached this node with the
-  visitor's npub and a matching `Origin`, so it could make changes as that
-  visitor, an admin perhaps. Open a node by its npub name or its address
-  instead, or list a name in `FIPS_UI_ALLOWED_HOSTS` if you trust everyone
-  who writes the visitors' hosts files.
+  fips0 address, `<its npub>.fips` and the public domains it serves itself.
+  Since 0.3.0 it accepted any `<name>.fips`, and a hosts-file name means
+  whatever the visitor's file says at the moment. A hosts-sync master,
+  whose entries win over a follower's own, could map `wiki` to its own
+  node, serve a page at `wiki.fips:8321` and then map `wiki` to this node:
+  the page's requests reached this node with the visitor's npub and a
+  matching `Origin`, so it could make changes as that visitor, an admin
+  perhaps. Open a node by its npub name or its address instead. The
+  `FIPS_UI_ALLOWED_HOSTS` example (docs, NixOS module) no longer suggests a
+  `.fips` name, which whoever writes the hosts file can point elsewhere.
 
 ## [0.20.0] - 2026-12-11
 

@@ -84,7 +84,9 @@ in
       type = lib.types.attrsOf lib.types.str;
       default = { };
       example = {
-        FIPS_UI_ALLOWED_HOSTS = "mynode.lan,mynode.fips";
+        # Not a hosts-file name such as mynode.fips: whoever writes the hosts file can point it at another node
+        # first (DNS rebinding).
+        FIPS_UI_ALLOWED_HOSTS = "mynode.lan";
       };
       description = "Further FIPS_UI_* settings (see docs/configuration.md); secrets belong in environmentFile.";
     };

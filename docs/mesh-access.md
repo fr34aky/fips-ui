@@ -62,8 +62,8 @@ An npub is a node, not a person: **everything that leaves the listed node under 
 including every local user of that node and, if it runs `fips-gateway`, every LAN client behind it. List
 only nodes whose users you would all trust with that role. This node's own npub cannot be listed (any local
 user could use it to get around `FIPS_UI_TOKEN`). Browsers must address the node by its fips0 address or
-`<its npub>.fips` (or a public domain it serves itself, or a name in `FIPS_UI_ALLOWED_HOSTS`); a hosts-file
-name such as `home.fips` is refused, even one that maps to this node ([below](#configuration)).
+`<its npub>.fips` (or a public domain it serves itself); a hosts-file name such as `home.fips` is refused,
+even one that maps to this node, and so is a LAN name ([below](#configuration)).
 
 The local listener (loopback) is always superadmin (admin everywhere, and the Node manager page). Mesh access requires helper v5 (`sudo ./deploy/setup-local.sh`). `FIPS_UI_TOKEN`, when set, is required on the local
 listener only; over the mesh the npub is the credential.
@@ -84,10 +84,10 @@ even one that maps to this node: a name from a hosts file means whatever the vis
 and whoever writes that file can change it. A hosts-sync master, whose entries win over the follower's own, can
 map `wiki` to its own node, serve a page at `wiki.fips:8321`, and then map `wiki` to this node; the page's
 requests would then reach this node under the visitor's npub, with a `Host` and `Origin` that match each other
-(DNS rebinding). The names in `FIPS_UI_ALLOWED_HOSTS` ([configuration.md](configuration.md)) are accepted
-too. List a hosts-file name there only if you trust everyone who writes the visitors' hosts files: whoever can
-remap it can do the above with it. The listener also accepts the public domain names this node serves itself
-with fips-pub-domains: the names its domain server answers with this node (target `self`: the domain,
+(DNS rebinding). `FIPS_UI_ALLOWED_HOSTS` ([configuration.md](configuration.md)) does not apply here, for the
+same reason: a LAN name such as `mynode.lan` means what the visitor's resolver says, and whoever runs the
+visitor's network can point it at a page of their own and then at this node. The listener also accepts the
+public domain names this node serves itself with fips-pub-domains: the names its domain server answers with this node (target `self`: the domain,
 a label, or what a `*` entry covers, by the server's own lookup rule), for zones whose claim is published without
 an error, read from the
 server's zones every 15 seconds. A visitor's resolver binds
