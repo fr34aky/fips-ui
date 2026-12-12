@@ -174,6 +174,8 @@ export const AVAHI_UNIT = 'avahi-daemon.service';
 export const AVAHI_FILE = process.env.FIPS_EXIT_AVAHI_FILE ?? '/etc/avahi/services/fips-exit.service';
 /** The first fips-exit that names the organization running the exit (OPERATOR) and carries its list. */
 export const OPERATOR_SINCE = '0.11.0';
+/** The first fips-exit whose read commands take --json, which the helper's exit-report runs. */
+export const REPORT_SINCE = '0.12.0';
 /** What the advert's last run did, kept by fips-exit (0.12.0 on) for anyone to read: it is all public. */
 export const EXIT_ADVERT_STATE = process.env.FIPS_EXIT_ADVERT_STATE ?? '/var/lib/fips-exit/advert.json';
 const RELAY_RE = /^(wss?):\/\/([A-Za-z0-9.-]{1,253})(?::(\d{1,5}))?(\/[!-~]*)?$/;
@@ -300,6 +302,8 @@ export const scriptTakesMdns = (script: string): boolean => /\bADVERT_MDNS\b/.te
 /** Whether the fips-exit script reads OPERATOR (0.11.0 on), the one with the organization's list: 0.8.0 named an
  * operator too, from a file of its own, and no script between them reads the key. */
 export const scriptTakesOperator = (script: string): boolean => /\bOPERATOR_LIST_D\b/.test(script);
+/** Whether the fips-exit script's read commands take --json (0.12.0 on): no older one has as_json. */
+export const scriptTakesJson = (script: string): boolean => /\bas_json\b/.test(script);
 
 /**
  * Why ADVERT_RELAYS, ADVERT_MDNS or OPERATOR in `set` is more than the fips-exit installed does, or null. The script
@@ -452,4 +456,87 @@ export async function state(admin = false): Promise<ExitState> {
   } catch (e) {
     return { ...base, error: (e as Error).message };
   }
+}
+
+// ------------------------------------------------------------------------------------------- reports
+
+/** What fips-exit's read commands say with --json (0.12.0 on), through the helper's exit-report (v21): each read
+ * as another program's answer, whole or not at all, so that no sum is shown from half of what was said. */
+export type ExitReportName = 'status' | 'accounts' | 'wallet' | 'orders' | 'packages';
+export type Reported<T> = { ok: true; value: T } | { ok: false; error: string };
+export interface ExitTraffic { packets: number; bytes: number }
+export interface ExitStatusReport {
+  daemon: boolean; table: boolean;
+  tun: { device: string; fromClients: ExitTraffic; toClients: ExitTraffic } | null;
+  clients: number; countsWanted: boolean; counting: boolean;
+  /** What each client moved, where the daemon counts (CLIENT_COUNTS=on): from it, and to it, in bytes. */
+  counts: { address: string; name: string | null; fromClient: number; toClient: number }[] | null;
+  access: string;
+  paid: { accounts: number | null; port: number | null; answering: boolean; page: string | null; why: string | null } | null;
+}
+export interface ExitMint { url: string; state: string; holds: number; underWay: number; sold: number; paidOut: number; invoices: boolean | null; chain: boolean | null; full: boolean }
+export interface ExitWalletReport { mints: ExitMint[]; cap: number | null; sweepTo: string | null; sweepAbove: number | null }
+export interface ExitOrder { order: string; state: string; created: number; buyer: string; offer: string; sat: number; paidSat: number; feeSat: number; package: string | null; mint: string; method: string }
+export interface ExitPackage { package: string; standing: string; granted: number; usedIn: number; usedOut: number; until: number | null; members: string[]; label: string }
+export interface ExitAccount { account: string; granted: number; usedIn: number; usedOut: number; until: number | null }
+/** A list as the helper passes it on: the first 500 at most (packages newest first), and how many there were. */
+export interface ExitOrders { orders: ExitOrder[]; total: number }
+export interface ExitPackages { packages: ExitPackage[]; total: number }
+export interface ExitAccounts { accounts: ExitAccount[]; total: number }
+export interface ExitReport {
+  status?: Reported<ExitStatusReport>; accounts?: Reported<ExitAccounts>; wallet?: Reported<ExitWalletReport>;
+  orders?: Reported<ExitOrders>; packages?: Reported<ExitPackages>;
+}
+
+/** Not as fips-exit says it: the whole report is refused. */
+class Unread extends Error {}
+type Obj = Record<string, unknown>;
+const obj = (v: unknown): Obj => { if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Unread(); return v as Obj; };
+const arr = (v: unknown, most = 2000): unknown[] => { if (!Array.isArray(v) || v.length > most) throw new Unread(); return v; };
+/** A sum: bytes, sat or a count. A grant can be far above 2^53 (time sold as bytes too many to use up). */
+const n = (v: unknown): number => { if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) throw new Unread(); return v; };
+const nOrNull = (v: unknown): number | null => (v === null ? null : n(v));
+const bool = (v: unknown): boolean => { if (typeof v !== 'boolean') throw new Unread(); return v; };
+const boolOrNull = (v: unknown): boolean | null => (v === null ? null : bool(v));
+const str = (v: unknown, most = 300): string => { const s = text(v, most); if (s === null) throw new Unread(); return s; };
+const strOrNull = (v: unknown, most = 300): string | null => (v === null || v === undefined ? null : str(v, most));
+const traffic = (v: unknown): ExitTraffic => { const o = obj(v); return { packets: n(o.packets), bytes: n(o.bytes) }; };
+/** How many there were, as the helper says it beside a list it cut: at least as many as it passed on. */
+const total = (v: unknown, list: unknown[]): number => { if (v === undefined) return list.length; const t = n(v); if (!Number.isInteger(t) || t < list.length) throw new Unread(); return t; };
+
+const REPORT_PARSERS: { [K in ExitReportName]: (v: unknown, count: unknown) => NonNullable<ExitReport[K]> extends Reported<infer T> ? T : never } = {
+  status: (v) => {
+    const o = obj(v);
+    const tun = o.tun === null ? null : (() => { const x = obj(o.tun); return { device: str(x.device, 16), fromClients: traffic(x.from_clients), toClients: traffic(x.to_clients) }; })();
+    const counts = o.counts === null ? null : arr(o.counts).map((c) => { const x = obj(c); return { address: str(x.address, 45), name: strOrNull(x.name, 40), fromClient: n(x.from_client), toClient: n(x.to_client) }; });
+    const paid = o.paid === null ? null : (() => { const x = obj(o.paid); return { accounts: nOrNull(x.accounts), port: nOrNull(x.port), answering: bool(x.answering), page: strOrNull(x.page, 200), why: strOrNull(x.why) }; })();
+    return { daemon: bool(o.daemon), table: bool(o.table), tun, clients: n(o.clients), countsWanted: bool(o.counts_wanted), counting: bool(o.counting), counts, access: str(o.access, 20), paid };
+  },
+  accounts: (v, count) => { const list = arr(obj(v).accounts); return { accounts: list.map((a) => { const x = obj(a); return { account: str(x.account, 64), granted: n(x.granted), usedIn: n(x.used_in), usedOut: n(x.used_out), until: nOrNull(x.until) }; }), total: total(count, list) }; },
+  wallet: (v) => {
+    const o = obj(v);
+    const mints = arr(o.mints, 64).map((m) => { const x = obj(m); return { url: str(x.url, 256), state: str(x.state, 16), holds: n(x.holds), underWay: n(x.under_way), sold: n(x.sold), paidOut: n(x.paid_out), invoices: boolOrNull(x.invoices), chain: boolOrNull(x.chain), full: bool(x.full) }; });
+    return { mints, cap: nOrNull(o.cap), sweepTo: strOrNull(o.sweep_to, 2048), sweepAbove: nOrNull(o.sweep_above) };
+  },
+  orders: (v, count) => { const list = arr(obj(v).orders); return { orders: list.map((r) => { const x = obj(r); return { order: str(x.order, 64), state: str(x.state, 16), created: n(x.created), buyer: str(x.buyer, 128), offer: str(x.offer, 64), sat: n(x.sat), paidSat: n(x.paid_sat), feeSat: n(x.fee_sat), package: strOrNull(x.package, 64), mint: str(x.mint, 256), method: str(x.method, 16) }; }), total: total(count, list) }; },
+  packages: (v, count) => { const list = arr(obj(v).packages); return { packages: list.map((r) => { const x = obj(r); return { package: str(x.package, 64), standing: str(x.standing, 16), granted: n(x.granted), usedIn: n(x.used_in), usedOut: n(x.used_out), until: nOrNull(x.until), members: arr(x.members, 256).map((m) => str(m, 128)), label: str(x.label, 200) }; }), total: total(count, list) }; },
+};
+export const EXIT_REPORT_NAMES = Object.keys(REPORT_PARSERS) as ExitReportName[];
+
+/** The helper's exit-report answer, each report read whole or said to be unreadable; names not asked are left out. */
+export function parseExitReport(answer: unknown, asked: ExitReportName[]): ExitReport {
+  const reports = (answer && typeof answer === 'object' && !Array.isArray(answer) ? (answer as Obj).reports : null) as Obj | null;
+  const out: ExitReport = {};
+  for (const name of asked) {
+    const r = reports && typeof reports === 'object' ? reports[name] as Obj | undefined : undefined;
+    let one: Reported<unknown>;
+    if (!r || typeof r !== 'object') one = { ok: false, error: 'the helper said nothing of it' };
+    else if (r.ok !== true) one = { ok: false, error: text(r.error) ?? 'it failed' };
+    else {
+      try { one = { ok: true, value: REPORT_PARSERS[name](r.value, r.total) }; }
+      catch (e) { if (!(e instanceof Unread)) throw e; one = { ok: false, error: `fips-exit ${name} --json said something fips-ui does not read` }; }
+    }
+    (out as Record<string, Reported<unknown>>)[name] = one;
+  }
+  return out;
 }

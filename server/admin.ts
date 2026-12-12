@@ -12,7 +12,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { isMeshPrefix } from './net6.ts';
 import { readJsonBody, BodyError, sendJson } from './http.ts';
-import { fipsAddress, EXIT_NAME_RE, checkForInstalled, checkSetting, parseConfig, readConfig, readExitScript, readersOf, renderConfig } from './exit.ts';
+import { fipsAddress, EXIT_NAME_RE, EXIT_SCRIPT, REPORT_SINCE, checkForInstalled, checkSetting, parseConfig, parseExitReport, readConfig, readExitScript, readersOf, renderConfig, scriptTakesJson, type ExitReportName } from './exit.ts';
 import { unitStates } from './system.ts';
 import type { RawScan } from './security.ts';
 
@@ -33,6 +33,8 @@ export const EXIT_MANAGE_HELPER_VERSION = 15;
 export const EXIT_MDNS_HELPER_VERSION = 16;
 /** Helper version that writes OPERATOR, the organization that runs the exit; an older one refuses the line. */
 export const EXIT_OPERATOR_HELPER_VERSION = 19;
+/** Helper version with exit-report: what fips-exit's read commands say, as root (the paid view). */
+export const EXIT_REPORT_HELPER_VERSION = 21;
 // Above the helper's own worst case: four dnf steps of 5 minutes, the restart checks (4 minutes) and the rest.
 const SECURITY_SCAN_TIMEOUT = 30 * 60_000;
 // Worst case for config-apply: stop timeout (90 s) + health window (45 s), twice when it rolls back, plus margin.
@@ -291,6 +293,40 @@ export function createAdminHandler(opts: AdminOptions) {
     if ((h.version ?? 0) < EXIT_MANAGE_HELPER_VERSION) throw new Conflict(`${what} needs helper v${EXIT_MANAGE_HELPER_VERSION} (installed: ${h.version ? `v${h.version}` : 'none'}); run sudo ./deploy/setup-local.sh`);
   }
 
+  /**
+   * What the exit does, as fips-exit's read commands say it: `status` on any exit, and with ACCESS=paid the wallet,
+   * the orders and the packages. Reads only, but as root, so admins only (the route is under /api/admin).
+   *
+   * A reading can take longer than a request should wait: four runs of fips-exit, the payment service's 10 seconds
+   * among them, and a manager's proxy gives a GET 10 seconds. So a reading runs on by itself: the route waits up to
+   * REPORT_WAIT_MS for it, and otherwise answers what was read last (`age` says how long ago, by this clock), or
+   * `{reading: true}` before the first. Requests share one reading, and one at most REPORT_FRESH_MS old is answered without another.
+   */
+  const REPORT_WAIT_MS = 8_000;
+  const REPORT_FRESH_MS = 10_000;
+  let reportRun: Promise<void> | null = null;
+  let reportLast: { at: number; result?: Record<string, unknown>; error?: unknown } | null = null;
+  function readReport(): Promise<void> {
+    reportRun ??= exitReport().then(
+      (result) => { reportLast = { at: Date.now(), result }; },
+      (error: unknown) => { reportLast = { at: Date.now(), error }; },
+    ).finally(() => { reportRun = null; });
+    return reportRun;
+  }
+  async function exitReport(): Promise<Record<string, unknown>> {
+    const h = await helperInfo();
+    if (!h.managementCapable) throw new Conflict(h.error ?? 'the privileged helper is not available');
+    if ((h.version ?? 0) < EXIT_REPORT_HELPER_VERSION) throw new Conflict(`What the exit does needs helper v${EXIT_REPORT_HELPER_VERSION} (installed: ${h.version ? `v${h.version}` : 'none'}); run sudo ./deploy/setup-local.sh`);
+    const script = await readExitScript();
+    if (script === null) throw new Conflict(`${EXIT_SCRIPT} cannot be read: is fips-exit installed?`);
+    if (!scriptTakesJson(script)) throw new Conflict(`What the exit does needs fips-exit ${REPORT_SINCE} or newer, and the one installed does not say it: update fips-exit`);
+    const paid = (await readConfig()).values.ACCESS === 'paid';
+    const names: ExitReportName[] = ['status', ...(paid ? ['wallet', 'orders', 'packages'] as const : [])];
+    // Each command may take 30 seconds in the helper.
+    const answer = await helperJson<unknown>(['exit-report', ...names], undefined, names.length * 30_000 + 10_000);
+    return { paid, at: Date.now(), reports: parseExitReport(answer, names) };
+  }
+
   async function helperJson<T>(args: string[], input?: string, timeoutMs?: number): Promise<T> {
     await requireHelper();
     const r = await runHelper(helperPath, args, input, timeoutMs);
@@ -352,6 +388,15 @@ export function createAdminHandler(opts: AdminOptions) {
           sendJson(res, 200, { id, yaml: r.stdout.replace(/^base [0-9a-f]{64}\n/, '') }); return true;
         }
         if (sub === '/firewall') { sendJson(res, 200, await firewallStatus()); return true; }
+        if (sub === '/exit/report') {
+          if (!reportLast || Date.now() - reportLast.at >= REPORT_FRESH_MS) {
+            await Promise.race([readReport(), new Promise((done) => { setTimeout(done, REPORT_WAIT_MS).unref(); })]);
+          }
+          const last = reportLast;
+          if (!last) { sendJson(res, 200, { reading: true }); return true; }
+          if (last.error !== undefined) throw last.error;
+          sendJson(res, 200, { ...last.result, age: Date.now() - last.at }); return true;
+        }
         if (sub === '/address') { sendJson(res, 200, { npub: url.searchParams.get('npub'), address: await meshAddress(url.searchParams.get('npub') ?? '') }); return true; }
         sendJson(res, 404, { error: 'not found' }); return true;
       }

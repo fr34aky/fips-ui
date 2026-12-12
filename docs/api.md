@@ -92,6 +92,7 @@ GET  /api/exit/releases               newest fips-exit release (admin)
 POST /api/admin/exit/client           {who, name?}: allow a client, by npub or fips address (helper);  POST …/client/remove {who}
 POST /api/admin/exit/config           {set: {KEY: value, "" removes}, base}: /etc/fips-exit/config (helper v15; ADVERT_MDNS v16; OPERATOR v19)
 POST /api/admin/exit/install          {tag?};  POST /api/admin/exit/update {tag?}  (helper v15, Linux with systemd, not NixOS)
+GET  /api/admin/exit/report           what fips-exit's read commands say (--json): status, and with ACCESS=paid the wallet, orders and packages (helper v21, fips-exit 0.12.0)
 ```
 
 **Public domains** ([public-domains.md](public-domains.md))
