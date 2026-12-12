@@ -7,8 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-12
+
 ### Added
 
+- Exit node: **what the exit does**, for admins, from fips-exit's read
+  commands (`--json`, fips-exit 0.12.0 on) through helper v21's
+  `exit-report`, every 30 seconds while the page is open. On any exit what
+  it has carried, and with `CLIENT_COUNTS=on` what each client moved. With
+  `ACCESS=paid` a **Selling access** card: the payment service, the wallet
+  at each mint with what `WALLET_CAP` and `SWEEP_TO` say, the packages and
+  the newest orders. It changes nothing; money is taken out from a shell.
+  Run `sudo ./deploy/setup-local.sh` for helper v21.
 - Exit node: **Run by**. `OPERATOR`, under Being found, is the npub of the
   organization that runs the exit (fips-exit 0.11.0 on); saving it runs the
   advert at once. It needs helper v19, which takes nothing but an npub for
@@ -908,7 +918,8 @@ Initial release, developed and verified against FIPS `0.6.0-dev`.
   verifies health. Optional bearer-token auth (`FIPS_UI_TOKEN`) and
   read-only mode (`FIPS_UI_READ_ONLY=1`).
 
-[Unreleased]: https://github.com/fr34aky/fips-ui/compare/v0.20.0...HEAD
+[Unreleased]: https://github.com/fr34aky/fips-ui/compare/v0.21.0...HEAD
+[0.21.0]: https://github.com/fr34aky/fips-ui/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/fr34aky/fips-ui/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/fr34aky/fips-ui/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/fr34aky/fips-ui/compare/v0.17.1...v0.18.0
