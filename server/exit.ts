@@ -460,7 +460,7 @@ export async function state(admin = false): Promise<ExitState> {
 
 // ------------------------------------------------------------------------------------------- reports
 
-/** What fips-exit's read commands say with --json (0.12.0 on), through the helper's exit-report (v20): each read
+/** What fips-exit's read commands say with --json (0.12.0 on), through the helper's exit-report (v21): each read
  * as another program's answer, whole or not at all, so that no sum is shown from half of what was said. */
 export type ExitReportName = 'status' | 'accounts' | 'wallet' | 'orders' | 'packages';
 export type Reported<T> = { ok: true; value: T } | { ok: false; error: string };

@@ -13,6 +13,10 @@ With `FIPS_UI_TOKEN` set, send `Authorization: Bearer <token>`, or `?token=<toke
 (an `EventSource`). `?refresh=1` on `/api/admin/status`, `/api/upgrade/status`, `/api/pubdom/releases`, `/api/exit/releases` and (for
 admins) `/api/ui-update` asks again instead of answering from the cache.
 
+Every answer carries `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and `Content-Security-Policy:
+frame-ancestors 'none'`; API answers carry `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; sandbox`
+instead, so that one opened as a page runs nothing.
+
 **Node state**
 
 ```
@@ -45,7 +49,7 @@ GET  /api/ui-update                   newest fips-ui release; for admins (not re
 
 ```
 GET  /api/fleet                       the managed nodes with what each last answered (?refresh=1 probes them now);  POST {nodes: [{npub, label?, port?}], managers: [{npub, label?}]} saves the list
-GET  /api/fleet/nodes/<npub>/api/…    that node's own API, forwarded (GET and POST, streams included): the pages above shown for a managed node
+GET  /api/fleet/nodes/<npub>/api/…    that node's own API, forwarded (GET and POST, streams included; JSON and event streams only): the pages above shown for a managed node
 POST /api/fleet/nodes/<npub>/sync-managers   make every manager (this node and the standbys) an admin on that node;  POST /api/fleet/sync-managers {npubs?} for the named nodes, or without it every reachable node that is out of sync
 ```
 
@@ -88,7 +92,7 @@ GET  /api/exit/releases               newest fips-exit release (admin)
 POST /api/admin/exit/client           {who, name?}: allow a client, by npub or fips address (helper);  POST …/client/remove {who}
 POST /api/admin/exit/config           {set: {KEY: value, "" removes}, base}: /etc/fips-exit/config (helper v15; ADVERT_MDNS v16; OPERATOR v19)
 POST /api/admin/exit/install          {tag?};  POST /api/admin/exit/update {tag?}  (helper v15, Linux with systemd, not NixOS)
-GET  /api/admin/exit/report           what fips-exit's read commands say (--json): status, and with ACCESS=paid the wallet, orders and packages (helper v20, fips-exit 0.12.0)
+GET  /api/admin/exit/report           what fips-exit's read commands say (--json): status, and with ACCESS=paid the wallet, orders and packages (helper v21, fips-exit 0.12.0)
 ```
 
 **Public domains** ([public-domains.md](public-domains.md))

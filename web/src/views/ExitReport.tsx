@@ -128,7 +128,7 @@ function Orders({ list, total }: { list: ExitOrder[]; total: number }) {
 }
 
 /**
- * Selling access, as it runs (fips-exit 0.12.0 on, helper v20): the payment service, the wallet at each mint, the
+ * Selling access, as it runs (fips-exit 0.12.0 on, helper v21): the payment service, the wallet at each mint, the
  * packages and the newest orders, as fips-exit's read commands say them. Admins only: it is the exit's money, and
  * its buyers' addresses. Nothing here changes anything.
  */

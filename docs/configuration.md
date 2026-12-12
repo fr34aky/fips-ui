@@ -8,7 +8,7 @@ Everything is via environment variables.
 | -------- | ------- | ------- |
 | `FIPS_UI_HOST` | `127.0.0.1` | Bind address. Only bind to a non-loopback address together with `FIPS_UI_TOKEN` or a reverse proxy that authenticates. |
 | `FIPS_UI_PORT` | `8321` | Port. |
-| `FIPS_UI_ALLOWED_HOSTS` | – | Comma-separated hostnames browsers may use to reach the UI, in addition to loopback and the bind address, e.g. `mynode.lan,mynode.fips`. Requests with any other `Host` are refused (DNS-rebinding protection). |
+| `FIPS_UI_ALLOWED_HOSTS` | – | Comma-separated hostnames browsers may use to reach the UI, in addition to loopback and the bind address, e.g. `mynode.lan`. Requests with any other `Host` are refused (DNS-rebinding protection). Not a hosts-file name such as `mynode.fips`: whoever writes the hosts file can point it at another node first. Web UI over the mesh does not use the list: it accepts only the fips0 address, `<npub>.fips` and the public domains the node serves itself ([mesh-access.md](mesh-access.md#configuration)). |
 | `FIPS_UI_ACCESS_FILE` | `~/.config/fips-ui/access.json` | Mesh access settings and allowed npubs, managed from the Access page. |
 | `FIPS_UI_TOKEN` | – | When set, every API call needs `Authorization: Bearer <token>`; the UI prompts for it once and stores it in the browser. Put it in the service's settings file (mode 0600: `/etc/default/fips-ui` under systemd, the others in [install.md](install.md)'s table; `environmentFile` on NixOS), not in the unit file. |
 | `FIPS_UI_READ_ONLY` | – | `1` disables every mutating action (connect, disconnect, probe, service control, upgrade). |

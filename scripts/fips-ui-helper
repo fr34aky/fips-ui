@@ -92,8 +92,10 @@
 #   is v16's verbs again, numbered past 17 so that an installed v17 counts as older and 17 keeps one meaning)
 #                                  (v19) exit-config-apply also takes OPERATOR, the npub of the organization that
 #                                     runs the exit (fips-exit 0.11.0 on), and nothing but an npub for it
+#                                  (v20) install and rollback check every binary they are given before replacing
+#                                     any, so a bad one no longer leaves a mix of old and new binaries
 #   exit-report <status|accounts|wallet|orders|packages>...
-#                                  -> (v20) what fips-exit's read commands show, as their --json says it (fips-exit
+#                                  -> (v21) what fips-exit's read commands show, as their --json says it (fips-exit
 #                                     0.12.0 on), each name at most once: {"ok":true,"reports":{"<name>":{"ok":true,
 #                                     "value":<its JSON>} or {"ok":false,"error":"<why>"}}}. The orders, packages and
 #                                     accounts are cut to the first 500, with "total" beside "value" saying how many
@@ -110,7 +112,7 @@
 set -euo pipefail
 umask 022
 
-HELPER_VERSION=20
+HELPER_VERSION=21
 OS=$(uname -s)
 BINARIES=(fips fipsctl fipstop fips-gateway)
 
@@ -319,20 +321,27 @@ do_backup() {
   printf '%s' "$id"
 }
 
+# Every binary in <src> is copied next to its target and checked before any is replaced: a bad later one
+# (fips-gateway, say) must not leave a mix of old and new binaries behind. The copies are root-owned, so what is
+# checked is what is installed. Only then are they renamed into place, one rename each.
 install_binaries() {
-  local src=$1 installed=() f
+  local src=$1 present=() f b
   for b in "${BINARIES[@]}"; do
     f="$src/$b"
     [[ -e "$f" ]] || continue
     [[ -L "$f" ]] && die "refusing symlink $f"
     [[ -f "$f" ]] || die "$f is not a regular file"
-    runs "$f" || die "$f does not execute (--version failed)"
-    if [[ $(id -u) -eq 0 ]]; then install -m 0755 -o 0 -g 0 "$f" "$BIN_DIR/.$b.new"; else install -m 0755 "$f" "$BIN_DIR/.$b.new"; fi
-    mv -f "$BIN_DIR/.$b.new" "$BIN_DIR/$b"
-    installed+=("$b")
+    present+=("$b")
   done
-  [[ ${#installed[@]} -gt 0 ]] || die "nothing to install in $src"
-  log "installed: ${installed[*]}"
+  [[ ${#present[@]} -gt 0 ]] || die "nothing to install in $src"
+  trap 'for b in "${present[@]}"; do rm -f "$BIN_DIR/.$b.new"; done' EXIT
+  for b in "${present[@]}"; do
+    if [[ $(id -u) -eq 0 ]]; then install -m 0755 -o 0 -g 0 "$src/$b" "$BIN_DIR/.$b.new"; else install -m 0755 "$src/$b" "$BIN_DIR/.$b.new"; fi
+    runs "$BIN_DIR/.$b.new" || die "$src/$b does not execute (--version failed); nothing was replaced"
+  done
+  for b in "${present[@]}"; do mv -f "$BIN_DIR/.$b.new" "$BIN_DIR/$b"; done
+  trap - EXIT
+  log "installed: ${present[*]}"
 }
 
 install_package() {

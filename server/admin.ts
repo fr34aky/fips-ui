@@ -34,7 +34,7 @@ export const EXIT_MDNS_HELPER_VERSION = 16;
 /** Helper version that writes OPERATOR, the organization that runs the exit; an older one refuses the line. */
 export const EXIT_OPERATOR_HELPER_VERSION = 19;
 /** Helper version with exit-report: what fips-exit's read commands say, as root (the paid view). */
-export const EXIT_REPORT_HELPER_VERSION = 20;
+export const EXIT_REPORT_HELPER_VERSION = 21;
 // Above the helper's own worst case: four dnf steps of 5 minutes, the restart checks (4 minutes) and the rest.
 const SECURITY_SCAN_TIMEOUT = 30 * 60_000;
 // Worst case for config-apply: stop timeout (90 s) + health window (45 s), twice when it rolls back, plus margin.

@@ -20,7 +20,7 @@ export const EXIT_MDNS_HELPER_VERSION = 16;
 /** Helper version that writes OPERATOR (server/admin.ts). */
 export const EXIT_OPERATOR_HELPER_VERSION = 19;
 /** Helper version with exit-report, what fips-exit's read commands say (server/admin.ts). */
-export const EXIT_REPORT_HELPER_VERSION = 20;
+export const EXIT_REPORT_HELPER_VERSION = 21;
 /** The fips-exit whose read commands take --json (server/exit.ts REPORT_SINCE). */
 export const EXIT_REPORT_SINCE = '0.12.0';
 /** What fips-exit's read commands say (server/exit.ts ExitReport), each whole or with why not. */

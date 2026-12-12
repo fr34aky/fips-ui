@@ -35,7 +35,7 @@ Admins also get:
   service (`fips-exit-payd`) and the advert's timer (`fips-exit-advert.timer`, which publishes two minutes
   after it starts and then hourly, and announces the advert on the local network with `ADVERT_MDNS=on`).
 - **Settings**: the keys fips-exit's own docs describe, as a form (below).
-- **What the exit does** (fips-exit 0.12.0 on, helper v20): what it has carried, what each client moved,
+- **What the exit does** (fips-exit 0.12.0 on, helper v21): what it has carried, what each client moved,
   and when it sells access, the payment service, the wallet, the packages and the orders (below).
 
 ![Settings, and an update on offer](screenshots/exit-node-settings.png)
@@ -170,7 +170,7 @@ before setting `ACCESS=paid`.
 ## What the exit does
 
 For admins, the page reads what fips-exit's read commands say, `fips-exit <command> --json` (0.12.0 on),
-through the helper (v20), every 30 seconds while it is open:
+through the helper (v21), every 30 seconds while it is open:
 
 - `status`, on any exit: the bytes carried since fips-exitd started, from the clients and to them, in the
   Service card, and with `CLIENT_COUNTS=on` what each client on the list moved, in its row. Where the
@@ -230,7 +230,7 @@ which removes its line, and the backend refuses `on` and `off`.
 `exit-operator-take`, for fips-exit 0.8.0's operator, which fips-exit 0.9.0 took out again; v18 is numbered
 past it so that a node with v17 is asked to run `sudo ./deploy/setup-local.sh`.
 
-**Helper v20** adds `exit-report <status|accounts|wallet|orders|packages>...`, which runs
+**Helper v21** adds `exit-report <status|accounts|wallet|orders|packages>...`, which runs
 `fips-exit <command> --json` as root for each name given (each at most once, nothing else) and answers each
 command's JSON, or why it failed. It reads only: it takes no lock, and changes nothing.
 
@@ -265,7 +265,7 @@ POST /api/admin/exit/config           {set: {KEY: value}, base}   "" removes a k
 POST /api/admin/exit/install          {tag?}
 POST /api/admin/exit/update           {tag?}
 POST /api/admin/service               {unit: "fips-exit" | "fips-exit-payd" | "fips-exit-advert", action}
-GET  /api/admin/exit/report           {paid, at, age, reports: {status, wallet?, orders?, packages?}} | {reading: true}   (admin; helper v20, fips-exit 0.12.0)
+GET  /api/admin/exit/report           {paid, at, age, reports: {status, wallet?, orders?, packages?}} | {reading: true}   (admin; helper v21, fips-exit 0.12.0)
                                       each report {ok: true, value} or {ok: false, error}; wallet, orders and packages with ACCESS=paid;
                                       orders and packages the first 500 (newest first) with their total; answered within 8 s
 ```
@@ -273,7 +273,7 @@ GET  /api/admin/exit/report           {paid, at, age, reports: {status, wallet?,
 The reads are open to every role, except the releases, which are a request to GitHub, and the settings'
 values, which `/api/exit/state` gives admins only (the file names payout addresses and mints), and what the exit
 does, which is read as root and says what it holds and who bought: admins only, 409 while the helper is older
-than v20 or fips-exit older than 0.12.0. The writes need the
+than v21 or fips-exit older than 0.12.0. The writes need the
 admin role, are refused on a read-only instance, and answer 409 while the installed helper is older than
 v14 (the clients and `fips-exit`), v15 (the rest) or, for `ADVERT_MDNS`, v16 and, for `OPERATOR`, v19. A rejected setting answers 400 with the reason; a
 config, install or update the helper refused answers 422 with `error` and `detail` (the unit's journal).

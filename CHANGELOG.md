@@ -10,13 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Exit node: **what the exit does**, for admins, from fips-exit's read
-  commands (`--json`, fips-exit 0.12.0 on) through helper v20's
+  commands (`--json`, fips-exit 0.12.0 on) through helper v21's
   `exit-report`, every 30 seconds while the page is open. On any exit what
   it has carried, and with `CLIENT_COUNTS=on` what each client moved. With
   `ACCESS=paid` a **Selling access** card: the payment service, the wallet
   at each mint with what `WALLET_CAP` and `SWEEP_TO` say, the packages and
   the newest orders. It changes nothing; money is taken out from a shell.
-  Run `sudo ./deploy/setup-local.sh` for helper v20.
+  Run `sudo ./deploy/setup-local.sh` for helper v21.
 - Exit node: **Run by**. `OPERATOR`, under Being found, is the npub of the
   organization that runs the exit (fips-exit 0.11.0 on); saving it runs the
   advert at once. It needs helper v19, which takes nothing but an npub for
@@ -30,6 +30,69 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and per relay whether the relay has it. Where it does not name the exit,
   the `fips-exit-pay operator` command that makes a list that does, for the
   organization to sign.
+
+### Changed
+
+- CI: the actions in `.github/workflows/` are pinned to full commit SHAs, of
+  the versions they ran before (a comment names each version and its date),
+  so a tag moved upstream cannot change what CI runs.
+  `DeterminateSystems/nix-installer-action`, which followed `main`, is pinned
+  to its head of 2026-12-10. Dependabot (`.github/dependabot.yml`) proposes
+  their updates, in one pull request a week.
+
+### Fixed
+
+- Upgrade: a new fips that does not come back after the restart is rolled
+  back by itself. Where the daemon ran before the upgrade and the new one
+  does not answer within 120 seconds, or another version answers, the job
+  puts back the backup it took, restarts the service and waits for the
+  previous version to answer; a restart that fails with no daemon answering
+  afterwards (on Windows, a service that does not start again) is rolled
+  back the same way. Until now the job only failed, and a node upgraded
+  from a Node manager stayed off the mesh, where nothing could reach it to
+  roll it back. The job says how the rollback went and, where it failed too,
+  the command to run on the node. Nothing is rolled back without a restart,
+  in a dry run, or where no daemon ran before the upgrade.
+- Helper v20: `install` and `rollback` check every binary before they
+  replace any, so one that does not run (a `fips-gateway`, say) no longer
+  leaves a mix of old and new binaries. Run `sudo ./deploy/setup-local.sh`
+  to install it.
+
+### Security
+
+- Web UI over the mesh accepts as `Host` only this node's own names: its
+  fips0 address, `<its npub>.fips` and the public domains it serves itself.
+  Since 0.3.0 it accepted any `<name>.fips`, and a hosts-file name means
+  whatever the visitor's file says at the moment. A hosts-sync master,
+  whose entries win over a follower's own, could map `wiki` to its own
+  node, serve a page at `wiki.fips:8321` and then map `wiki` to this node:
+  the page's requests reached this node with the visitor's npub and a
+  matching `Origin`, so it could make changes as that visitor, an admin
+  perhaps. Open a node by its npub name or its address instead. The
+  `FIPS_UI_ALLOWED_HOSTS` example (docs, NixOS module) no longer suggests a
+  `.fips` name, which whoever writes the hosts file can point elsewhere.
+- Upgrade: a release that publishes no checksum file for this system is
+  refused, before anything is downloaded, and the page's Install button for
+  it is off. It was installed unverified, while every other install fips-ui
+  makes (fresh fips installs, fips-pub-domains, fips-exit) already refused
+  one.
+- The Node manager passes back only JSON and event streams from a managed
+  node (`/api/fleet/nodes/<npub>/api/…`); anything else is refused with an
+  error. Until now a node could answer with a page of its own, which then
+  ran in the manager's origin. A link the node put on its own pages (a
+  relative release-notes address on the Upgrade page) was enough for that
+  page to change the manager's access list: root on the manager through the
+  helper, and admin on every node it manages.
+- Every API answer, a managed node's forwarded ones included, is sent with
+  `X-Content-Type-Options: nosniff` and `Content-Security-Policy:
+  default-src 'none'; frame-ancestors 'none'; sandbox`, so that one opened
+  as a page runs nothing. Every answer, the frontend's pages included, is
+  sent with `X-Frame-Options: DENY` and `frame-ancestors 'none'`: no other
+  site can show the dashboard in a frame.
+- Release and commit links whose address comes from a node or from GitHub
+  (Upgrade, Exit node, Public domains, the fips-ui update card and badge)
+  are links only to `https://github.com/`; any other address is shown as
+  text.
 
 ## [0.20.0] - 2026-12-11
 
