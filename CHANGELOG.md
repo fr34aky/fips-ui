@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.1] - 2026-12-12
+
 ### Fixed
 
 - Web UI over the mesh: opening a node under a hosts-file name such as
@@ -939,7 +941,8 @@ Initial release, developed and verified against FIPS `0.6.0-dev`.
   verifies health. Optional bearer-token auth (`FIPS_UI_TOKEN`) and
   read-only mode (`FIPS_UI_READ_ONLY=1`).
 
-[Unreleased]: https://github.com/fr34aky/fips-ui/compare/v0.21.0...HEAD
+[Unreleased]: https://github.com/fr34aky/fips-ui/compare/v0.21.1...HEAD
+[0.21.1]: https://github.com/fr34aky/fips-ui/compare/v0.21.0...v0.21.1
 [0.21.0]: https://github.com/fr34aky/fips-ui/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/fr34aky/fips-ui/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/fr34aky/fips-ui/compare/v0.18.0...v0.19.0
