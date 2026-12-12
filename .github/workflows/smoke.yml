@@ -62,7 +62,7 @@ jobs:
             -p 'fips_*_amd64.deb' -p 'fips-*-linux-x86_64.tar.gz' -p 'fips-*-freebsd-amd64.pkg' \
             -p 'fips-*-macos-arm64.pkg' -p 'fips-*-windows-x86_64.zip'
           ls -l
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4.6.2, 2025-03-19
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fips-pkg
           path: fips-pkg
