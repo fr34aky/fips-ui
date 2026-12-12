@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- CI: `actions/checkout` 7.0.1, `actions/setup-node` 7.2.0,
+  `actions/upload-artifact` 7.0.2 and `actions/download-artifact` 8.0.2,
+  their current major versions. `nix-community/cache-nix-action` stays at
+  6.1.3: 7.0.2 fails to restore its own cache with Determinate Nix 3.25
+  (nix-community/cache-nix-action#372). The comment beside each pinned SHA
+  names only its version (`# v7.0.1`), which Dependabot updates along with
+  the SHA; with a date after the version, it had left the old version there
+  or garbled it. `DeterminateSystems/nix-installer-action` keeps
+  `# main, <date>`: it follows `main`, not a release.
+
 ## [0.21.0] - 2026-12-12
 
 ### Added
