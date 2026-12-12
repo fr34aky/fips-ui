@@ -1,7 +1,7 @@
 // The names a browser may use for this node over the mesh: only those that cannot point at another node first.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { meshHostAllowed } from '../server/access.ts';
+import { meshCanonicalUrl, meshHostAllowed } from '../server/access.ts';
 import { hostMatches, selfHostnames } from '../server/pubdom.ts';
 
 const OWN = { npub: 'npub1k3aerhf3f4ed9mrlu2zcusx3yruvzqyeut0kz5we5xd023jfgl0s8wcl6n', address: 'fd97:1a2b:3c4d::5e6f' };
@@ -37,4 +37,14 @@ test('the public domains it serves itself, and no LAN name', () => {
   const extra = (h: string) => hostMatches(h, served);
   for (const h of ['ui.example.org', 'UI.Example.org.']) assert.ok(meshHostAllowed(h, OWN, extra), h);
   for (const h of ['shop.example.org', 'example.org', 'mynode.lan', 'MyNode.LAN', 'mynode', 'home.fips']) assert.ok(!meshHostAllowed(h, OWN, extra), h);
+});
+
+test('a page opened under another name is sent to <its npub>.fips, same port and path', () => {
+  assert.equal(meshCanonicalUrl(OWN.npub, 8321, '/'), `http://${OWN.npub}.fips:8321/`);
+  assert.equal(meshCanonicalUrl(OWN.npub, 8321, '/peers?x=1'), `http://${OWN.npub}.fips:8321/peers?x=1`);
+  assert.equal(meshCanonicalUrl(OWN.npub, 80, '/'), `http://${OWN.npub}.fips/`);
+  // Nothing without a valid identity or port, and never a path that could read as another host.
+  for (const [npub, port, path] of [[null, 8321, '/'], ['home', 8321, '/'], [`${OWN.npub}.evil`, 8321, '/'], [OWN.npub, undefined, '/'], [OWN.npub, 0, '/'], [OWN.npub, 70000, '/'], [OWN.npub, 8321, '//evil.com/'], [OWN.npub, 8321, 'evil.com']] as const) {
+    assert.equal(meshCanonicalUrl(npub, port, path), null, `${npub} ${port} ${path}`);
+  }
 });

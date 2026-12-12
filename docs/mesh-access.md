@@ -62,8 +62,9 @@ An npub is a node, not a person: **everything that leaves the listed node under 
 including every local user of that node and, if it runs `fips-gateway`, every LAN client behind it. List
 only nodes whose users you would all trust with that role. This node's own npub cannot be listed (any local
 user could use it to get around `FIPS_UI_TOKEN`). Browsers must address the node by its fips0 address or
-`<its npub>.fips` (or a public domain it serves itself); a hosts-file name such as `home.fips` is refused,
-even one that maps to this node, and so is a LAN name ([below](#configuration)).
+`<its npub>.fips` (or a public domain it serves itself). A page opened under a hosts-file name such as
+`home.fips` is redirected to `<its npub>.fips`, and the API refuses such a name, even one that maps to this node,
+and a LAN name too ([below](#configuration)).
 
 The local listener (loopback) is always superadmin (admin everywhere, and the Node manager page). Mesh access requires helper v5 (`sudo ./deploy/setup-local.sh`). `FIPS_UI_TOKEN`, when set, is required on the local
 listener only; over the mesh the npub is the credential.
@@ -93,5 +94,11 @@ an error, read from the
 server's zones every 15 seconds. A visitor's resolver binds
 such a name to a node only when that node published the claim, so they cannot be pointed here by anyone else;
 names in the zones that point to other nodes are not accepted ([public-domains.md](public-domains.md#reaching-this-dashboard-under-a-public-domain)).
+
+Opening the dashboard under any other name still works: a page request (not `/api/`) under a name the listener
+does not accept is answered with a redirect to the same path at `http://<its npub>.fips:<port>`, so typing
+`home.fips:8321` lands on the dashboard under the npub name. That gives a rebinding page nothing: after the switch,
+what it fetches from its own name is redirected to another origin, whose answer the browser does not let it read,
+and its API requests are refused as before.
 Other `Host` values are refused, and the browser shows the reason and the name to use; cross-origin writes need the request's exact `Origin`. Someone who is not on the list gets a page that tells
 them their own npub, so they can send it to you.

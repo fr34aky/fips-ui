@@ -133,6 +133,17 @@ export function meshHostAllowed(hostname: string | null, own: { address: string;
   return extra(h);
 }
 
+/**
+ * Where a page of this node opened over the mesh under another name (a hosts-file alias such as `home.fips`) is
+ * sent instead: the same path at `<its npub>.fips` on the port the request came in on, the name the API accepts.
+ * Null without a valid npub or port, or for a path that does not start with a single `/`.
+ */
+export function meshCanonicalUrl(npub: string | null | undefined, port: number | undefined, pathAndQuery: string): string | null {
+  if (!npub || !NPUB_RE.test(npub) || !Number.isInteger(port) || port! < 1 || port! > 65535) return null;
+  if (!pathAndQuery.startsWith('/') || pathAndQuery.startsWith('//')) return null;
+  return `http://${npub}.fips${port === 80 ? '' : `:${port}`}${pathAndQuery}`;
+}
+
 export interface MeshStatus { listening: boolean; address: string | null; npub: string | null; port: number; guard: { active: boolean; ports: number[]; error?: string }; error?: string }
 
 type Entry = AccessEntry & { address: string };
@@ -310,6 +321,9 @@ export class MeshAccess {
 
   /** Names a browser may use for this node over the mesh (meshHostAllowed). */
   hostAllowed(hostname: string | null): boolean { return meshHostAllowed(hostname, this.own, this.extraHostAllowed); }
+
+  /** This node's own URL for a page opened under a name it does not accept (meshCanonicalUrl). */
+  canonicalUrl(port: number | undefined, pathAndQuery: string): string | null { return meshCanonicalUrl(this.own?.npub, port, pathAndQuery); }
 
   /** Called after every successful load or save, inside the queue (keeps the firewall rule in step). */
   onChange: (cfg: AccessConfig) => Promise<unknown> = async () => {};
