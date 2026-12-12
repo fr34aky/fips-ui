@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Exit node: **what the exit does**, for admins, from fips-exit's read
+  commands (`--json`, fips-exit 0.12.0 on) through helper v21's
+  `exit-report`, every 30 seconds while the page is open. On any exit what
+  it has carried, and with `CLIENT_COUNTS=on` what each client moved. With
+  `ACCESS=paid` a **Selling access** card: the payment service, the wallet
+  at each mint with what `WALLET_CAP` and `SWEEP_TO` say, the packages and
+  the newest orders. It changes nothing; money is taken out from a shell.
+  Run `sudo ./deploy/setup-local.sh` for helper v21.
 - Exit node: **Run by**. `OPERATOR`, under Being found, is the npub of the
   organization that runs the exit (fips-exit 0.11.0 on); saving it runs the
   advert at once. It needs helper v19, which takes nothing but an npub for
