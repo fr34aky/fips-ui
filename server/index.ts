@@ -419,7 +419,16 @@ async function route(req: Req, res: Res) {
   const p = url.pathname;
   const method = req.method ?? 'GET';
 
-  if (!p.startsWith('/api/')) return serveStatic(url, res);
+  if (!p.startsWith('/api/')) {
+    // Over the mesh, a page opened under a name the API refuses (a hosts-file alias such as home.fips) is sent to
+    // <this node's npub>.fips, so the alias still opens the dashboard. That gives a page loaded under a rebound name
+    // nothing: what it fetches here lands at another origin, unreadable, and the API keeps refusing the alias.
+    if (via === 'mesh' && (method === 'GET' || method === 'HEAD') && !mesh.hostAllowed(hostnameOf(req.headers.host))) {
+      const to = mesh.canonicalUrl(req.socket.localPort, p + url.search);
+      if (to) { res.writeHead(302, { location: to, 'cache-control': 'no-store' }); return res.end(); }
+    }
+    return serveStatic(url, res);
+  }
   // An API answer is data: opened as a page (a link can open one), it runs nothing.
   for (const [k, v] of Object.entries(API_HEADERS)) res.setHeader(k, v);
 

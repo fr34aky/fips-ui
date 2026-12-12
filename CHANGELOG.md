@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Web UI over the mesh: opening a node under a hosts-file name such as
+  `home.fips:8321` redirects to `<its npub>.fips:8321` instead of loading a
+  page whose every request is refused (since 0.21.0 the mesh listener
+  accepts only the node's own names). The API still refuses such names, so
+  the DNS-rebinding fix stands: a page served under a rebound name gets only
+  a redirect to another origin, which it cannot read.
+
 ### Changed
 
 - CI: `actions/checkout` 7.0.1, `actions/setup-node` 7.2.0,
