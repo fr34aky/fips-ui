@@ -101,6 +101,8 @@
 #                                     accounts are cut to the first 500, with "total" beside "value" saying how many
 #                                     there were. Changes nothing; each command may take 30 seconds (the payment
 #                                     service answers within 10)
+#                                  (v22) exit-config-apply also takes UPLINK_MBIT, the exit's uplink in Mbit/s
+#                                     (fips-exit 0.17.0 on), and nothing but a whole number from 1 to 100000 for it
 #
 # Environment overrides (also honoured under sudo only if the sudoers rule
 # passes them; the defaults are chosen per OS):
@@ -112,7 +114,7 @@
 set -euo pipefail
 umask 022
 
-HELPER_VERSION=21
+HELPER_VERSION=22
 OS=$(uname -s)
 BINARIES=(fips fipsctl fipstop fips-gateway)
 
@@ -399,7 +401,7 @@ EXIT_UNIT_FILES=(fips-exit.service fips-exit-payd.service fips-exit-advert.servi
 # The keys of /etc/fips-exit/config a new or changed line may set: server/exit.ts's EXIT_SETTINGS (a test holds
 # the two lists equal). Not FIPS_FIREWALL or FIPS_KEY, which name files the script reads as root, nor TUN, which
 # fips-exitd does not follow (its device is fipsexit0).
-EXIT_KEYS='WAN MESH_IF BLOCK_CIDRS DNS_UPSTREAMS ACCESS CLIENT_COUNTS PRICE_MSAT_PER_GB PACKAGES MINTS PAY_PORT WALLET_CAP SWEEP_TO SWEEP_ABOVE CHANNEL_MINTS ADVERT_RELAYS ADVERT_MDNS ADVERT_NAME ADVERT_ABOUT COUNTRY OPERATOR'
+EXIT_KEYS='WAN MESH_IF BLOCK_CIDRS DNS_UPSTREAMS ACCESS CLIENT_COUNTS PRICE_MSAT_PER_GB PACKAGES MINTS PAY_PORT WALLET_CAP SWEEP_TO SWEEP_ABOVE CHANNEL_MINTS ADVERT_RELAYS ADVERT_MDNS ADVERT_NAME ADVERT_ABOUT COUNTRY OPERATOR UPLINK_MBIT'
 MAX_EXIT_CONFIG_BYTES=65536
 # Keys whose values never leave this script, matched case-insensitively against the whole key.
 SECRET_KEYS='nsec|control_auth|secret|secret_key|private_key|password|passphrase|token|api_key|auth_token|psk|preshared_key|mnemonic|seed'
@@ -1235,6 +1237,8 @@ for n, line in enumerate(lines, 1):
         bad.append(f'line {n}: {key}: a plain value, or one in double quotes without ", \\, $ or `')
     elif key == 'OPERATOR' and not re.fullmatch(r'"?npub1[02-9ac-hj-np-z]{58}"?', value):
         bad.append(f'line {n}: OPERATOR: an npub')
+    elif key == 'UPLINK_MBIT' and not (re.fullmatch(r'"?[1-9][0-9]{0,5}"?', value) and int(value.strip('"')) <= 100000):
+        bad.append(f'line {n}: UPLINK_MBIT: Mbit/s, 1 to 100000')
 if bad:
     print('\n'.join(bad[:20])); sys.exit(3)
 PY

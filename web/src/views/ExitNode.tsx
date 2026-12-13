@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Check, Copy, Plus, RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
 import { Card, Chip, ConfirmDialog, Copyable, copyText, Empty, ErrorNote, KV, RemoteLink, Skeleton, StatusChip, useToast } from '../components/ui';
-import { adminApi, withResult, EXIT_HELPER_VERSION, EXIT_MANAGE_HELPER_VERSION, EXIT_MDNS_HELPER_VERSION, EXIT_OPERATOR_HELPER_VERSION, EXIT_REPORT_HELPER_VERSION, EXIT_REPORT_SINCE, helperInstallCommand, type AdvertRun, type ExitConfigResult, type ExitInstallResult, type ExitResult, type ExitSetting, type ExitState, type ExitUnit } from '../lib/admin';
+import { adminApi, withResult, EXIT_HELPER_VERSION, EXIT_MANAGE_HELPER_VERSION, EXIT_MDNS_HELPER_VERSION, EXIT_OPERATOR_HELPER_VERSION, EXIT_REPORT_HELPER_VERSION, EXIT_REPORT_SINCE, EXIT_UPLINK_HELPER_VERSION, helperInstallCommand, type AdvertRun, type ExitConfigResult, type ExitInstallResult, type ExitResult, type ExitSetting, type ExitState, type ExitUnit } from '../lib/admin';
 import type { PubdomReleases as Releases } from '../lib/types';
 import { api, usePoll } from '../lib/api';
 import { fmtAgo, fmtBytes, fmtTime, shortKey } from '../lib/format';
@@ -407,12 +407,14 @@ function Settings({ state, canEdit, helperVersion, installCommand, busy, onServi
   const mdnsLocked = helperVersion < EXIT_MDNS_HELPER_VERSION;
   // And one older than v19 refuses a line for OPERATOR: it can only be emptied.
   const operatorLocked = helperVersion < EXIT_OPERATOR_HELPER_VERSION;
+  // And one older than v22 refuses a line for UPLINK_MBIT.
+  const uplinkLocked = helperVersion < EXIT_UPLINK_HELPER_VERSION;
   // fips-exit reads ADVERT_MDNS in any case.
   const mdnsOn = value('ADVERT_MDNS').toLowerCase() === 'on';
   const field = (x: ExitSetting) => {
     const v = value(x.key), changed = dirty.includes(x.key);
-    const locked = (x.key === 'ADVERT_MDNS' && mdnsLocked) || (x.key === 'OPERATOR' && operatorLocked);
-    const needs = x.key === 'OPERATOR' ? EXIT_OPERATOR_HELPER_VERSION : EXIT_MDNS_HELPER_VERSION;
+    const locked = (x.key === 'ADVERT_MDNS' && mdnsLocked) || (x.key === 'OPERATOR' && operatorLocked) || (x.key === 'UPLINK_MBIT' && uplinkLocked);
+    const needs = x.key === 'OPERATOR' ? EXIT_OPERATOR_HELPER_VERSION : x.key === 'UPLINK_MBIT' ? EXIT_UPLINK_HELPER_VERSION : EXIT_MDNS_HELPER_VERSION;
     const input = x.choices
       ? <select className="input" value={v} disabled={!canEdit || saving} onChange={(e) => set(x.key, e.target.value)}>
           <option value="">{`default (${x.choices[0]})`}</option>
@@ -425,7 +427,7 @@ function Settings({ state, canEdit, helperVersion, installCommand, busy, onServi
         <span className="text-xs text-ink-3 flex items-center gap-2">{x.label} <span className="mono">{x.key}</span>{changed && <Chip tone="accent" dot={false}>changed</Chip>}</span>
         {input}
         <span className="text-xs text-ink-3">{x.help}</span>
-        {locked && canEdit && <span className="text-xs text-ink-3">{x.key === 'OPERATOR' ? <>Naming the organization needs helper v{needs}; until then the field can only be emptied (Discard puts it back). Run <code>{installCommand}</code> on the node.</> : <>Choosing on or off needs helper v{needs}: run <code>{installCommand}</code> on the node.</>}</span>}
+        {locked && canEdit && <span className="text-xs text-ink-3">{x.key === 'OPERATOR' ? <>Naming the organization needs helper v{needs}; until then the field can only be emptied (Discard puts it back). Run <code>{installCommand}</code> on the node.</> : x.key === 'UPLINK_MBIT' ? <>Saying the uplink needs helper v{needs}; until then the field can only be emptied (Discard puts it back). Run <code>{installCommand}</code> on the node.</> : <>Choosing on or off needs helper v{needs}: run <code>{installCommand}</code> on the node.</>}</span>}
       </label>
     );
   };

@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
-import { ipv6Bytes, fipsAddress, innerIpv4, parseClients, EXIT_NAME_RE, EXIT_SETTINGS, checkForInstalled, checkSetting, advertRun, parseAdvertRun, scriptRelays, scriptTakesMdns, scriptTakesOperator, parseConfig, quoteValue, readConfig, readersOf, renderConfig } from '../server/exit.ts';
+import { ipv6Bytes, fipsAddress, innerIpv4, parseClients, EXIT_NAME_RE, EXIT_SETTINGS, checkForInstalled, checkSetting, advertRun, parseAdvertRun, scriptRelays, scriptTakesMdns, scriptTakesOperator, scriptTakesUplink, parseConfig, quoteValue, readConfig, readersOf, renderConfig } from '../server/exit.ts';
 
 const inner = (a: string) => innerIpv4(ipv6Bytes(a)!);
 
@@ -194,6 +194,26 @@ test('the organization running the exit is an npub, and only a script with its l
   assert.equal(reads, 0);
 });
 
+// What fips-exit 0.17.0's script bounds the uplink by; 0.11.0 has no such setting.
+const SCRIPT_0170 = `${SCRIPT_0110}MAX_UPLINK_MBIT = 100_000\n        uplink = config.get("UPLINK_MBIT", "").strip() or None\n`;
+
+test('the uplink is a whole number of Mbit/s, and only a script that says it is told it', async () => {
+  for (const v of ['1', '100', '100000']) assert.equal(checkSetting('UPLINK_MBIT', v), null, v);
+  assert.equal(checkSetting('UPLINK_MBIT', ''), null, 'empty: not said');
+  for (const v of ['0', '0100', '100001', '1000000', '+100', '1e3', '100 Mbit', '1.5', '-1']) assert.notEqual(checkSetting('UPLINK_MBIT', v), null, v);
+  assert.deepEqual(readersOf(['UPLINK_MBIT']), [], 'read at each advert, by the script: nothing to restart');
+  assert.equal(scriptTakesUplink(SCRIPT_0170), true);
+  assert.equal(scriptTakesUplink(SCRIPT_0110), false);
+  const check = (set: Record<string, string>, script: string | null) => checkForInstalled(set, () => Promise.resolve(script));
+  assert.equal(await check({ UPLINK_MBIT: '100' }, SCRIPT_0170), null);
+  assert.match((await check({ UPLINK_MBIT: '100' }, SCRIPT_0110))!, /^UPLINK_MBIT: needs fips-exit 0\.17\.0 or newer/);
+  assert.match((await check({ UPLINK_MBIT: '100', OPERATOR: ORG }, SCRIPT_0110))!, /^UPLINK_MBIT: needs fips-exit 0\.17\.0/);
+  assert.match((await check({ UPLINK_MBIT: '100' }, null))!, /^UPLINK_MBIT: .* cannot be read/);
+  let reads = 0;
+  assert.equal(await checkForInstalled({ UPLINK_MBIT: '' }, () => { reads++; return Promise.resolve(SCRIPT_020); }), null);
+  assert.equal(reads, 0, 'emptied: nothing to ask');
+});
+
 /** The helper's own check of a new settings file, run as it runs it: exit 0 to install, 3 with the reasons. */
 function helperCheck(lines: string[]): { status: number | null; out: string } {
   const helper = fs.readFileSync(new URL('../scripts/fips-ui-helper', import.meta.url), 'utf8');
@@ -216,6 +236,15 @@ test('the helper takes an npub for OPERATOR, and nothing else', { skip: spawnSyn
     assert.equal(r.status, 3, v); assert.match(r.out, /OPERATOR: an npub/);
   }
   assert.equal(helperCheck(['ADVERT_NAME=htpc', `OPERATOR=${ORG}`]).status, 0);
+});
+
+test('the helper takes a whole number of Mbit/s for UPLINK_MBIT, and nothing else', { skip: spawnSync('python3', ['-c', '']).status !== 0 && 'no python3' }, () => {
+  for (const v of ['1', '100', '"250"', '100000']) assert.equal(helperCheck([`UPLINK_MBIT=${v}`]).status, 0, v);
+  for (const v of ['0', '0100', '100001', '1e3', '"100 Mbit"', '+100', '1.5']) {
+    const r = helperCheck([`UPLINK_MBIT=${v}`]);
+    assert.equal(r.status, 3, v); assert.match(r.out, /UPLINK_MBIT: Mbit\/s, 1 to 100000/);
+  }
+  assert.equal(helperCheck(['ADVERT_NAME=htpc', `OPERATOR=${ORG}`, 'UPLINK_MBIT=100']).status, 0);
 });
 
 const ID = 'ab'.repeat(32);

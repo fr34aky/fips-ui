@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Exit node page: `UPLINK_MBIT`, the exit's uplink in Mbit/s, which
+  fips-exit 0.17.0 says in its advert, as the operator's word (its
+  reputation's phase 4: fips2go and `fips-exit-pay find` show it beside how
+  much of the last 30 days the exit was up, which fips-exit measures
+  itself). 1 to 100000; saving it runs the advert at once while its timer
+  runs, and is refused where the installed fips-exit does not read it.
+  Needs helper v22: run `sudo ./deploy/setup-local.sh`.
+
 ## [0.21.1] - 2026-12-12
 
 ### Fixed

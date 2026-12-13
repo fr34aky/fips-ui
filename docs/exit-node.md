@@ -79,7 +79,7 @@ fips-exit's [Running an exit](https://github.com/fr34aky/fips-exit/blob/main/doc
 | Network | `WAN`, `MESH_IF`, `BLOCK_CIDRS`, `DNS_UPSTREAMS` |
 | Access | `ACCESS` (`allow-list` or `paid`), `CLIENT_COUNTS` |
 | Selling access | `PRICE_MSAT_PER_GB`, `PACKAGES`, `MINTS`, `PAY_PORT`, `WALLET_CAP`, `SWEEP_TO`, `SWEEP_ABOVE`, `CHANNEL_MINTS` |
-| Being found | `ADVERT_RELAYS`, `ADVERT_MDNS` (`off` or `on`), `ADVERT_NAME`, `ADVERT_ABOUT`, `COUNTRY`, `OPERATOR` (an npub) |
+| Being found | `ADVERT_RELAYS`, `ADVERT_MDNS` (`off` or `on`), `ADVERT_NAME`, `ADVERT_ABOUT`, `COUNTRY`, `OPERATOR` (an npub), `UPLINK_MBIT` (Mbit/s) |
 
 An empty field takes fips-exit's default and removes the key's line. Saving rewrites only the lines of the
 keys that changed. Comments, blank lines and keys the page does not edit stay as they are; the page lists
@@ -119,6 +119,15 @@ own signed list of its exits names this exit too; each advert carries that list 
 Empty, the exit is run by nobody. Like the relays it is read at each advert, so a change runs the advert at once
 if its timer runs. Saving an npub asks the installed script whether it reads the key, and refuses where it does
 not: 0.8.0 named an operator of its own, from a file, and 0.9.0 and 0.10.0 read no operator at all.
+
+### The uplink
+
+`UPLINK_MBIT` (fips-exit 0.17.0 on) says how fast the exit's uplink is, in Mbit/s, 1 to 100000: the operator's
+word, in the advert ([The exit's own figures](https://github.com/fr34aky/fips-exit/blob/main/docs/reputation.md#the-exits-own-figures-4a)).
+fips2go and `fips-exit-pay find` show it as what the exit says of itself, beside how much of the last 30 days the
+exit was up, which fips-exit measures by its own hourly runs and needs no setting. Empty, the uplink is not said.
+Read at each advert, so a change runs the advert at once if its timer runs; saving a number asks the installed
+script whether it reads the key, and refuses where it does not.
 
 The **Last advert** card shows what the advert's last run found: the organization's name, its newest list
 and its date, whether that list names this exit, and per relay whether the relay has the list, was given it,
@@ -237,6 +246,9 @@ command's JSON, or why it failed. It reads only: it takes no lock, and changes n
 **Helper v19** adds `OPERATOR` to the keys `exit-config-apply` writes, and takes nothing but an npub for it.
 With an older helper `OPERATOR` can only be emptied, which removes its line, and the backend refuses an npub.
 
+**Helper v22** adds `UPLINK_MBIT`, and takes nothing but a whole number from 1 to 100000 for it. With an older
+helper it can only be emptied, and the backend refuses a number.
+
 After updating fips-ui, run `sudo ./deploy/setup-local.sh` once to install the helper. Until then the page
 shows the state and says what is missing.
 
@@ -275,5 +287,5 @@ values, which `/api/exit/state` gives admins only (the file names payout address
 does, which is read as root and says what it holds and who bought: admins only, 409 while the helper is older
 than v21 or fips-exit older than 0.12.0. The writes need the
 admin role, are refused on a read-only instance, and answer 409 while the installed helper is older than
-v14 (the clients and `fips-exit`), v15 (the rest) or, for `ADVERT_MDNS`, v16 and, for `OPERATOR`, v19. A rejected setting answers 400 with the reason; a
+v14 (the clients and `fips-exit`), v15 (the rest) or, for `ADVERT_MDNS`, v16, for `OPERATOR`, v19 and, for `UPLINK_MBIT`, v22. A rejected setting answers 400 with the reason; a
 config, install or update the helper refused answers 422 with `error` and `detail` (the unit's journal).
