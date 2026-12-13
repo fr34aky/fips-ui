@@ -174,6 +174,10 @@ export const AVAHI_UNIT = 'avahi-daemon.service';
 export const AVAHI_FILE = process.env.FIPS_EXIT_AVAHI_FILE ?? '/etc/avahi/services/fips-exit.service';
 /** The first fips-exit that names the organization running the exit (OPERATOR) and carries its list. */
 export const OPERATOR_SINCE = '0.11.0';
+/** The first fips-exit that says the exit's uplink (UPLINK_MBIT) in its advert, beside how much it was up. */
+export const UPLINK_SINCE = '0.17.0';
+/** The fastest uplink an advert may say, in Mbit/s: fips-exit's MAX_UPLINK_MBIT. */
+export const MAX_UPLINK_MBIT = 100_000;
 /** The first fips-exit whose read commands take --json, which the helper's exit-report runs. */
 export const REPORT_SINCE = '0.12.0';
 /** What the advert's last run did, kept by fips-exit (0.12.0 on) for anyone to read: it is all public. */
@@ -246,6 +250,8 @@ export const EXIT_SETTINGS: SettingSpec[] = [
   { key: 'ADVERT_ABOUT', section: 'advert', label: 'About', help: 'A line about the exit, up to 200 characters.', readers: ['payd'], check: (v) => v.length > 200 ? 'at most 200 characters' : null },
   { key: 'COUNTRY', section: 'advert', label: 'Country', placeholder: 'CH', help: 'Where the exit\'s traffic leaves: two capital letters (ISO 3166).', readers: ['payd'], check: (v) => /^[A-Z]{2}$/.test(v) ? null : 'two capital letters, such as CH' },
   { key: 'OPERATOR', section: 'advert', label: 'Run by', placeholder: 'npub1… of the organization', help: `The npub of the organization that runs this exit. fips2go and fips-exit-pay show the exit as run by it where its own signed list of its exits names this one too; each advert carries that list to the relays that lack it. Empty: run by nobody. Needs fips-exit ${OPERATOR_SINCE} or newer. Saving runs the advert at once while its timer runs.`, readers: [], check: (v) => MESH_NPUB_RE.test(v) ? null : 'an npub: npub1 and 58 more letters and digits' },
+  { key: 'UPLINK_MBIT', section: 'advert', label: 'Uplink (Mbit/s)', placeholder: '100', help: `How fast the exit's uplink is, in Mbit/s, 1 to ${MAX_UPLINK_MBIT}: your word, said in the advert. fips2go and fips-exit-pay show it as what the exit says of itself, beside how much of the last 30 days it was up, which fips-exit measures by its own hourly runs. Empty: not said. Needs fips-exit ${UPLINK_SINCE} or newer. Saving runs the advert at once while its timer runs.`, readers: [],
+    check: (v) => /^[1-9][0-9]{0,5}$/.test(v) && Number(v) <= MAX_UPLINK_MBIT ? null : `a whole number of Mbit/s, 1 to ${MAX_UPLINK_MBIT}` },
 ];
 const SPEC = new Map(EXIT_SETTINGS.map((s) => [s.key, s]));
 
@@ -302,13 +308,16 @@ export const scriptTakesMdns = (script: string): boolean => /\bADVERT_MDNS\b/.te
 /** Whether the fips-exit script reads OPERATOR (0.11.0 on), the one with the organization's list: 0.8.0 named an
  * operator too, from a file of its own, and no script between them reads the key. */
 export const scriptTakesOperator = (script: string): boolean => /\bOPERATOR_LIST_D\b/.test(script);
+/** Whether the fips-exit script reads UPLINK_MBIT (0.17.0 on): no older one has its bound. */
+export const scriptTakesUplink = (script: string): boolean => /\bMAX_UPLINK_MBIT\b/.test(script);
 /** Whether the fips-exit script's read commands take --json (0.12.0 on): no older one has as_json. */
 export const scriptTakesJson = (script: string): boolean => /\bas_json\b/.test(script);
 
 /**
- * Why ADVERT_RELAYS, ADVERT_MDNS or OPERATOR in `set` is more than the fips-exit installed does, or null. The script
- * reads the keys at every advert, so the script is asked (`script`, called only when ADVERT_RELAYS or OPERATOR is set
- * or ADVERT_MDNS is on): whether it reads OPERATOR (0.11.0 on), whether it reads ADVERT_MDNS at all (0.7.0 on; an older one ignores it, and with no relays has no advert),
+ * Why ADVERT_RELAYS, ADVERT_MDNS, OPERATOR or UPLINK_MBIT in `set` is more than the fips-exit installed does, or null.
+ * The script reads the keys at every advert, so the script is asked (`script`, called only when ADVERT_RELAYS,
+ * OPERATOR or UPLINK_MBIT is set or ADVERT_MDNS is on): whether it reads OPERATOR (0.11.0 on), whether it reads
+ * UPLINK_MBIT (0.17.0 on), whether it reads ADVERT_MDNS at all (0.7.0 on; an older one ignores it, and with no relays has no advert),
  * whether it has a list for `default` (0.3.0 on; an older one takes the word for a relay), and how many relays it
  * takes, counted as it counts them: `default` expanded, each relay once.
  */
@@ -316,8 +325,11 @@ export async function checkForInstalled(set: Record<string, string>, script: () 
   const list = words(set.ADVERT_RELAYS ?? '');
   const mdns = set.ADVERT_MDNS === 'on';
   const operator = !!set.OPERATOR;
-  if (!list.length && !mdns && !operator) return null;
+  const uplink = !!set.UPLINK_MBIT;
+  if (!list.length && !mdns && !operator && !uplink) return null;
   const text = await script();
+  if (uplink && text === null) return `UPLINK_MBIT: ${EXIT_SCRIPT} cannot be read, so whether it says the uplink is not known`;
+  if (uplink && !scriptTakesUplink(text!)) return `UPLINK_MBIT: needs fips-exit ${UPLINK_SINCE} or newer, and the one installed does not read it: update fips-exit first`;
   if (operator && text === null) return `OPERATOR: ${EXIT_SCRIPT} cannot be read, so whether it names the organization is not known`;
   if (operator && !scriptTakesOperator(text!)) return `OPERATOR: needs fips-exit ${OPERATOR_SINCE} or newer, and the one installed does not read it: update fips-exit first`;
   if (mdns && text === null) return `ADVERT_MDNS: ${EXIT_SCRIPT} cannot be read, so whether it announces on the local network is not known`;
