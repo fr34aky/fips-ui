@@ -129,6 +129,20 @@ exit was up, which fips-exit measures by its own hourly runs and needs no settin
 Read at each advert, so a change runs the advert at once if its timer runs; saving a number asks the installed
 script whether it reads the key, and refuses where it does not.
 
+### Active packages
+
+An exit that sells (fips-exit 0.18.0 on) also says in its advert how many packages bought there are live, with
+no setting: its payment service counts them. Only packages somebody paid for count, by an order or a payment
+channel; those given away under *Packages* do not, until a buyer tops one up. The advert says the band the
+count is in, by its lower bound (5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000), never the count
+itself, and nothing under 5: it is published again every hour, and one that went from 0 to 1 would show anyone
+watching the relays when a buyer bought. So an exit with 3 live packages says nothing, and one with 30 says
+25+. fips2go and `fips-exit-pay find` show it beside the uplink and *up*.
+
+The **Last advert** card shows, under *It says*, what the advert's last run said of the exit itself: the
+uplink, how much of the last 30 days it was up, and the band of its active packages, as `fips-exit-pay find`
+shows them (fips-exit 0.18.0 on; before it, the row is not there).
+
 The **Last advert** card shows what the advert's last run found: the organization's name, its newest list
 and its date, whether that list names this exit, and per relay whether the relay has the list, was given it,
 or refused it. Where the list does not name this exit, the card gives the command that makes one that does:

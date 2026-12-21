@@ -47,8 +47,9 @@ export interface ExitReportResult {
 }
 /** What the advert's last run did, as fips-exit keeps it (server/exit.ts AdvertRun). */
 export interface AdvertList { name: string; about: string; listAt: number; id: string; exits: string[]; namesThisExit: boolean }
+export interface AdvertSays { uplinkMbit: number | null; upPermille: number | null; activePackages: number | null }
 export interface AdvertRun {
-  at: number; advertised: boolean; why: string | null; event: { id: string; npub: string | null; createdAt: number; expires: number; access: string } | null;
+  at: number; advertised: boolean; why: string | null; event: { id: string; npub: string | null; createdAt: number; expires: number; access: string; says: AdvertSays | null } | null;
   relays: Record<string, string>; lan: string | null; operator: { npub: string; answered: boolean; list: AdvertList | null; relays: Record<string, string> } | null;
 }
 export interface ExitClient { address: string; inner: string; name: string; served: boolean }
