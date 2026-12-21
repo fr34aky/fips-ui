@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Exit node page: the *Last advert* card shows, under *It says*, what the
+  advert's last run said of the exit itself: the uplink, how much of the
+  last 30 days it was up, and the band its active packages are in (5+,
+  10+, 25+ …; only bought ones, never under 5), as `fips-exit-pay find`
+  shows them. fips-exit 0.18.0 keeps them in the run's state; before it,
+  the row is not there. The exit node docs say how active packages are
+  counted, and why by band.
+
 ## [0.22.0] - 2026-12-13
 
 ### Added

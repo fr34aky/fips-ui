@@ -81,6 +81,11 @@ export interface ExitState {
 
 /** The organization's newest list as the advert's run found it on the relays. */
 export interface AdvertList { name: string; about: string; listAt: number; id: string; exits: string[]; namesThisExit: boolean }
+/** What an advert said of the exit itself, each null where not said: the uplink the operator gives (Mbit/s), how
+ * much of the last 30 days it was up (per mille), and the band its live paid packages are in, by its lower bound. */
+export interface AdvertSays { uplinkMbit: number | null; upPermille: number | null; activePackages: number | null }
+/** What `active` may say: fips-exit's ACTIVE_BANDS. */
+export const ACTIVE_BANDS = [5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10_000];
 /** What a run of `fips-exit advert` did: written by fips-exit as root, read here as another program's file. */
 export interface AdvertRun {
   at: number;
@@ -88,8 +93,9 @@ export interface AdvertRun {
   advertised: boolean;
   /** Why there was no advert, or what stopped the run. */
   why: string | null;
-  /** The advert: `npub` is the exit's, the advert's key (FIPS_KEY), which need not be the node's. */
-  event: { id: string; npub: string | null; createdAt: number; expires: number; access: string } | null;
+  /** The advert: `npub` is the exit's, the advert's key (FIPS_KEY), which need not be the node's. `says`: what it
+   * said of the exit itself, null before fips-exit {@link ADVERT_SAYS_SINCE}. */
+  event: { id: string; npub: string | null; createdAt: number; expires: number; access: string; says: AdvertSays | null } | null;
   /** Each relay, and what it said: `accepted`, or why not. */
   relays: Record<string, string>;
   /** `announced`, what keeps it from being seen on the local network, or null with ADVERT_MDNS off. */
@@ -115,7 +121,15 @@ export function parseAdvertRun(raw: string): AdvertRun | null {
   if (!v || typeof v !== 'object' || Array.isArray(v) || count(v.at) === null || typeof v.advertised !== 'boolean') return null;
   const e = v.event as Record<string, unknown> | null;
   const event = e && typeof e === 'object' && typeof e.id === 'string' && /^[0-9a-f]{64}$/.test(e.id) && count(e.created_at) !== null && count(e.expires) !== null
-    ? { id: e.id, npub: typeof e.npub === 'string' && MESH_NPUB_RE.test(e.npub) ? e.npub : null, createdAt: e.created_at as number, expires: e.expires as number, access: text(e.access, 20) ?? '' } : null;
+    ? { id: e.id, npub: typeof e.npub === 'string' && MESH_NPUB_RE.test(e.npub) ? e.npub : null, createdAt: e.created_at as number, expires: e.expires as number, access: text(e.access, 20) ?? '', says: null as AdvertSays | null } : null;
+  if (event) {
+    const s = e!.says as Record<string, unknown> | null | undefined;
+    // Each figure only within its bounds, as clients read them: one that is not is left out.
+    const within = (x: unknown, ok: (n: number) => boolean) => { const n = count(x); return n !== null && ok(n) ? n : null; };
+    event.says = s && typeof s === 'object' && !Array.isArray(s)
+      ? { uplinkMbit: within(s.uplink_mbit, (n) => n >= 1 && n <= MAX_UPLINK_MBIT), upPermille: within(s.up_permille, (n) => n <= 1000), activePackages: within(s.active_packages, (n) => ACTIVE_BANDS.includes(n)) }
+      : null;
+  }
   const o = v.operator as Record<string, unknown> | null;
   let operator: AdvertRun['operator'] = null;
   if (o && typeof o === 'object' && typeof o.npub === 'string' && MESH_NPUB_RE.test(o.npub)) {
@@ -178,6 +192,8 @@ export const OPERATOR_SINCE = '0.11.0';
 export const UPLINK_SINCE = '0.17.0';
 /** The fastest uplink an advert may say, in Mbit/s: fips-exit's MAX_UPLINK_MBIT. */
 export const MAX_UPLINK_MBIT = 100_000;
+/** The first fips-exit that keeps what its advert said of the exit in the run's state, and says its active packages. */
+export const ADVERT_SAYS_SINCE = '0.18.0';
 /** The first fips-exit whose read commands take --json, which the helper's exit-report runs. */
 export const REPORT_SINCE = '0.12.0';
 /** What the advert's last run did, kept by fips-exit (0.12.0 on) for anyone to read: it is all public. */

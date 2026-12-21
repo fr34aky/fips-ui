@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Check, Copy, Plus, RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
 import { Card, Chip, ConfirmDialog, Copyable, copyText, Empty, ErrorNote, KV, RemoteLink, Skeleton, StatusChip, useToast } from '../components/ui';
-import { adminApi, withResult, EXIT_HELPER_VERSION, EXIT_MANAGE_HELPER_VERSION, EXIT_MDNS_HELPER_VERSION, EXIT_OPERATOR_HELPER_VERSION, EXIT_REPORT_HELPER_VERSION, EXIT_REPORT_SINCE, EXIT_UPLINK_HELPER_VERSION, helperInstallCommand, type AdvertRun, type ExitConfigResult, type ExitInstallResult, type ExitResult, type ExitSetting, type ExitState, type ExitUnit } from '../lib/admin';
+import { adminApi, withResult, EXIT_HELPER_VERSION, EXIT_MANAGE_HELPER_VERSION, EXIT_MDNS_HELPER_VERSION, EXIT_OPERATOR_HELPER_VERSION, EXIT_REPORT_HELPER_VERSION, EXIT_REPORT_SINCE, EXIT_UPLINK_HELPER_VERSION, helperInstallCommand, type AdvertRun, type AdvertSays, type ExitConfigResult, type ExitInstallResult, type ExitResult, type ExitSetting, type ExitState, type ExitUnit } from '../lib/admin';
 import type { PubdomReleases as Releases } from '../lib/types';
 import { api, usePoll } from '../lib/api';
 import { fmtAgo, fmtBytes, fmtTime, shortKey } from '../lib/format';
@@ -233,6 +233,8 @@ function LastAdvert({ run, error, operatorSet }: { run: AdvertRun | null; error:
             ['Last run', <span className="flex flex-wrap items-center gap-2">{fmtAgo(run.at * 1000)}{run.advertised ? <Chip tone="good" dot={false}>advertised</Chip> : <Chip tone="warn" dot={false}>not advertised</Chip>}</span>],
             ...(run.why ? [['Why', <span className="text-xs text-warn break-words">{run.why}</span>] as [string, ReactNode]] : []),
             ...(run.event ? [['Advert', <span className="text-xs">{run.event.access}, valid until {fmtTime(run.event.expires * 1000, true)} <span className="mono text-ink-3" title={run.event.id}>{shortKey(run.event.id, 8, 4)}</span></span>] as [string, ReactNode]] : []),
+            // What it said of the exit itself (fips-exit 0.18.0 on): the operator's word, and its own count.
+            ...(run.event?.says ? [['It says', <AdvertSaysLine says={run.event.says} />] as [string, ReactNode]] : []),
             // No `lan` is ADVERT_MDNS off only where the run got as far as the advert; before that it says nothing.
             ['Local network', run.lan !== null ? <Said what={run.lan} good={['announced']} /> : run.event ? <span className="text-ink-3">off</span> : <span className="text-ink-3">–</span>],
           ]} />
@@ -278,6 +280,19 @@ function LastAdvert({ run, error, operatorSet }: { run: AdvertRun | null; error:
       )}
     </Card>
   );
+}
+
+/** What the advert said of the exit, as fips-exit-pay find shows it: the uplink, the share of 30 days it was up, and
+ * the band its live paid packages are in (never under 5, so that one buyer does not show). */
+function AdvertSaysLine({ says }: { says: AdvertSays }) {
+  const parts = [
+    ...(says.uplinkMbit !== null ? [`${says.uplinkMbit.toLocaleString('en-US')} Mbit/s`] : []),
+    ...(says.upPermille !== null ? [`up ${Math.floor(says.upPermille / 10)}${says.upPermille % 10 ? `.${says.upPermille % 10}` : ''}% of 30 days`] : []),
+    ...(says.activePackages !== null ? [`${says.activePackages.toLocaleString('en-US')}+ active packages`] : []),
+  ];
+  return parts.length
+    ? <span className="text-xs">{parts.join(', ')}</span>
+    : <span className="text-xs text-ink-3">nothing: no uplink is set, up is said once a week of runs is kept, and active packages from 5 bought ones</span>;
 }
 
 /** An IPv6 address in its canonical form, as the URL parser writes it; anything else as it is. */

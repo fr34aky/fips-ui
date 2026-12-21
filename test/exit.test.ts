@@ -260,7 +260,7 @@ test('the advert\'s last run is read field by field, and nothing else of the fil
   const r = parseAdvertRun(JSON.stringify(RUN))!;
   assert.deepEqual(r, {
     at: 1765400000, advertised: true, why: null,
-    event: { id: ID, npub: ORG, createdAt: 1765400000, expires: 1765410800, access: 'paid' },
+    event: { id: ID, npub: ORG, createdAt: 1765400000, expires: 1765410800, access: 'paid', says: null },
     relays: RUN.relays, lan: 'announced',
     operator: { npub: ORG, answered: true, list: { name: 'Example', about: 'exits', listAt: 1765300000, id: ID, exits: [ORG], namesThisExit: true }, relays: { 'wss://relay.example': 'has it' } },
   });
@@ -282,6 +282,19 @@ test('the advert\'s last run is read field by field, and nothing else of the fil
   // Counted in characters, as fips-exit counts the name's 40: an emoji is not cut in half.
   const name = `${'n'.repeat(39)}\u{1F30D}x`;
   assert.equal(parseAdvertRun(JSON.stringify({ ...RUN, operator: { ...RUN.operator, list: { ...RUN.operator.list, name } } }))!.operator!.list!.name, `${'n'.repeat(39)}\u{1F30D}`);
+});
+
+test('what the advert said of the exit is read figure by figure, each only within its bounds', () => {
+  const says = (s: unknown) => parseAdvertRun(JSON.stringify({ ...RUN, event: { ...RUN.event, says: s } }))!.event!.says;
+  // Before fips-exit 0.18.0 there is none: no row is shown.
+  assert.equal(parseAdvertRun(JSON.stringify(RUN))!.event!.says, null);
+  assert.deepEqual(says({ uplink_mbit: 100, up_permille: 995, active_packages: 25 }), { uplinkMbit: 100, upPermille: 995, activePackages: 25 });
+  assert.deepEqual(says({ uplink_mbit: null, up_permille: null, active_packages: null }), { uplinkMbit: null, upPermille: null, activePackages: null });
+  // Out of bounds, not a band, not a whole number: left out, the others kept.
+  assert.deepEqual(says({ uplink_mbit: 0, up_permille: 1001, active_packages: 7 }), { uplinkMbit: null, upPermille: null, activePackages: null });
+  assert.deepEqual(says({ uplink_mbit: 100001, up_permille: 99.5, active_packages: '25' }), { uplinkMbit: null, upPermille: null, activePackages: null });
+  assert.deepEqual(says({ uplink_mbit: 100000, up_permille: 0, active_packages: 10000 }), { uplinkMbit: 100000, upPermille: 0, activePackages: 10000 });
+  for (const odd of [7, 'all', [100]]) assert.equal(says(odd), null, JSON.stringify(odd));
 });
 
 test('a run kept is read, none is none, and one that cannot be read says why', async () => {
